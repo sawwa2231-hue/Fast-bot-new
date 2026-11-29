@@ -12,7 +12,7 @@ WORKDIR /app
 
 # Install dependencies (including devDependencies for Vite build)
 COPY package*.json ./
-RUN npm config set allow-git all && npm install
+RUN npm_config_allow_git=all npm install --no-audit --no-fund
 
 # Copy project source
 COPY . .
