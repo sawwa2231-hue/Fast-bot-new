@@ -81,7 +81,17 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'ANDROID+ IOS WEBMODE',
       platform: 'android_ios',
       price: '$0.06',
-      subtitle: 'Android+ Ios',
+      packages: [
+        { id: 'pkg-ph-1h', days: '1 Hour', price: '$0.06', inStock: true },
+        { id: 'pkg-ph-3h', days: '3 Hours', price: '$0.12', inStock: true },
+        { id: 'pkg-ph-6h', days: '6 Hours', price: '$0.20', inStock: true },
+        { id: 'pkg-ph-12h', days: '12 Hours', price: '$0.25', inStock: true },
+        { id: 'pkg-ph-1d', days: '1 Day', price: '$0.30', inStock: true },
+        { id: 'pkg-ph-3d', days: '3 Days', price: '$0.80', inStock: true },
+        { id: 'pkg-ph-7d', days: '7 Days', price: '$1.50', inStock: true },
+        { id: 'pkg-ph-30d', days: '30 Days', price: '$3.50', inStock: true },
+      ],
+      subtitle: 'Android+ Ios • 8 Plans',
       description: 'Android + iOS WebMode Panel with full control & safe stable updates.',
       logoUrl: '',
       inStock: true,
@@ -95,7 +105,15 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'ANDROID+ IOS WEBMODE',
       platform: 'android_ios',
       price: '$0.06',
-      subtitle: 'Android+ Ios',
+      packages: [
+        { id: 'pkg-xr-1h', days: '1 Hour', price: '$0.06', inStock: true },
+        { id: 'pkg-xr-3h', days: '3 Hours', price: '$0.12', inStock: true },
+        { id: 'pkg-xr-6h', days: '6 Hours', price: '$0.20', inStock: true },
+        { id: 'pkg-xr-12h', days: '12 Hours', price: '$0.25', inStock: true },
+        { id: 'pkg-xr-1d', days: '1 Day', price: '$0.43', inStock: true },
+        { id: 'pkg-xr-3d', days: '3 Days', price: '$0.80', inStock: true },
+      ],
+      subtitle: 'Android+ Ios • 6 Plans',
       description: 'Aimbot, ESP & No Root features for Android & iOS.',
       logoUrl: '',
       inStock: true,
@@ -109,7 +127,17 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'FF APK MOD NON ROOT',
       platform: 'android',
       price: '$0.06',
-      subtitle: 'Android Non Root Support',
+      packages: [
+        { id: 'pkg-bl-1h', days: '1 Hour', price: '$0.06', inStock: true },
+        { id: 'pkg-bl-3h', days: '3 Hours', price: '$0.20', inStock: true },
+        { id: 'pkg-bl-6h', days: '6 Hours', price: '$0.40', inStock: true },
+        { id: 'pkg-bl-12h', days: '12 Hours', price: '$0.60', inStock: true },
+        { id: 'pkg-bl-24h', days: '24 Hours (1 Day)', price: '$1.45', inStock: true },
+        { id: 'pkg-bl-48h', days: '48 Hours (2 Days)', price: '$2.70', inStock: true },
+        { id: 'pkg-bl-72h', days: '72 Hours (3 Days)', price: '$3.60', inStock: true },
+        { id: 'pkg-bl-168h', days: '168 Hours (7 Days)', price: '$8.70', inStock: true },
+      ],
+      subtitle: 'Android Non Root Support • 8 Plans',
       description: 'Main ID safe Free Fire Non-Root APKMod.',
       logoUrl: '',
       inStock: true,
@@ -123,7 +151,14 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'FF APK MOD NON ROOT',
       platform: 'android',
       price: '$0.20',
-      subtitle: 'Safe Normal • Android Non Root',
+      packages: [
+        { id: 'pkg-hg-1d', days: '1 Day', price: '$0.20', inStock: true },
+        { id: 'pkg-hg-3d', days: '3 Days', price: '$0.30', inStock: true },
+        { id: 'pkg-hg-7d', days: '7 Days', price: '$0.60', inStock: true },
+        { id: 'pkg-hg-10d', days: '10 Days', price: '$0.75', inStock: true },
+        { id: 'pkg-hg-30d', days: '30 Days', price: '$1.34', inStock: true },
+      ],
+      subtitle: 'Safe Normal • Android Non Root • 5 Plans',
       description: 'Easy setup, Antiban & Anti-Blacklist Non-Root APKMod.',
       logoUrl: '',
       inStock: true,
@@ -137,7 +172,13 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'FF MOBILE ROOT',
       platform: 'android',
       price: '$0.10',
-      subtitle: 'Android Root',
+      packages: [
+        { id: 'pkg-rc-1d', days: '1 Day', price: '$0.10', inStock: true },
+        { id: 'pkg-rc-7d', days: '7 Days', price: '$0.30', inStock: true },
+        { id: 'pkg-rc-14d', days: '14 Days', price: '$0.50', inStock: true },
+        { id: 'pkg-rc-30d', days: '30 Days', price: '$0.80', inStock: true },
+      ],
+      subtitle: 'Android Root • 4 Plans',
       description: 'High-performance Free Fire Mobile Root panel.',
       logoUrl: '',
       inStock: true,
@@ -151,7 +192,12 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'FF PROXY',
       platform: 'android_ios',
       price: '$0.10',
-      subtitle: 'Android+ Ios Support',
+      packages: [
+        { id: 'pkg-zr-1d', days: '1 Day', price: '$0.10', inStock: true },
+        { id: 'pkg-zr-3d', days: '3 Days', price: '$0.20', inStock: true },
+        { id: 'pkg-zr-7d', days: '7 Days', price: '$0.50', inStock: true },
+      ],
+      subtitle: 'Android+ Ios Support • 3 Plans',
       description: 'Non Root + iOS Premium Proxy solution.',
       logoUrl: '',
       inStock: true,
@@ -165,6 +211,10 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'IOS HACK',
       platform: 'ios',
       price: '$1.50',
+      packages: [
+        { id: 'pkg-gb-0m', days: '0 Month (No Warranty)', price: '$1.50', inStock: true },
+        { id: 'pkg-gb-1y', days: '1 Year (30 Day Warranty)', price: '$1.85', inStock: true },
+      ],
       subtitle: 'iOS • 1 Year • 30 Day Warranty',
       description: 'Official iOS E-Sign & GBox Certificate with 30-day warranty claim.',
       logoUrl: '',
@@ -179,7 +229,13 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'IOS HACK',
       platform: 'ios',
       price: '$0.30',
-      subtitle: 'iOS External',
+      packages: [
+        { id: 'pkg-vl-1d', days: '1 Day', price: '$0.30', inStock: true },
+        { id: 'pkg-vl-3d', days: '3 Days', price: '$0.40', inStock: true },
+        { id: 'pkg-vl-7d', days: '7 Days', price: '$0.80', inStock: true },
+        { id: 'pkg-vl-15d', days: '15 Days', price: '$1.20', inStock: true },
+      ],
+      subtitle: 'iOS External • 4 Plans',
       description: 'Velora iOS External built for winners.',
       logoUrl: '',
       inStock: true,
@@ -193,7 +249,13 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'OTHER',
       platform: 'glory_bot',
       price: '$0.70',
-      subtitle: 'Free Fire Glory Bot',
+      packages: [
+        { id: 'pkg-gg-4b', days: '4 BOTS', price: '$0.70', inStock: true },
+        { id: 'pkg-gg-8b', days: '8 BOTS', price: '$1.40', inStock: true },
+        { id: 'pkg-gg-12b', days: '12 BOTS', price: '$2.10', inStock: true },
+        { id: 'pkg-gg-16b', days: '16 BOTS', price: '$2.80', inStock: true },
+      ],
+      subtitle: 'Free Fire Glory Bot • 4 Plans',
       description: 'Auto Guild Glory Bot — Fast, 24/7 Safe & Reliable Guild Glory Boosting.',
       logoUrl: '',
       inStock: true,
@@ -207,7 +269,14 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'OTHER',
       platform: 'android',
       price: '$0.11',
-      subtitle: 'Android APKMod',
+      packages: [
+        { id: 'pkg-da-1d', days: '1 Day', price: '$0.11', inStock: true },
+        { id: 'pkg-da-3d', days: '3 Days', price: '$0.24', inStock: true },
+        { id: 'pkg-da-7d', days: '7 Days', price: '$0.65', inStock: true },
+        { id: 'pkg-da-15d', days: '15 Days', price: '$1.00', inStock: true },
+        { id: 'pkg-da-30d', days: '30 Days', price: '$1.40', inStock: true },
+      ],
+      subtitle: 'Android APKMod • 5 Plans',
       description: 'Free Fire Drip Client APKMod with Aimbot & ESP.',
       logoUrl: '',
       inStock: true,
@@ -221,7 +290,15 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'OTHER',
       platform: 'android_ios',
       price: '$0.10',
-      subtitle: 'Android+ Ios',
+      packages: [
+        { id: 'pkg-dw-3h', days: '3 Hours', price: '$0.10', inStock: true },
+        { id: 'pkg-dw-6h', days: '6 Hours', price: '$0.20', inStock: true },
+        { id: 'pkg-dw-12h', days: '12 Hours', price: '$0.35', inStock: true },
+        { id: 'pkg-dw-1d', days: '1 Day', price: '$0.60', inStock: true },
+        { id: 'pkg-dw-7d', days: '7 Days', price: '$2.00', inStock: true },
+        { id: 'pkg-dw-30d', days: '30 Days', price: '$3.00', inStock: true },
+      ],
+      subtitle: 'Android+ Ios • 6 Plans',
       description: 'Free Fire Drip Wire Android / iOS 4.0.',
       logoUrl: '',
       inStock: true,
@@ -235,7 +312,12 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'OTHER',
       platform: 'pc',
       price: '$0.20',
-      subtitle: 'PC / Emulator',
+      packages: [
+        { id: 'pkg-br-1d', days: '1 Day', price: '$0.20', inStock: true },
+        { id: 'pkg-br-10d', days: '10 Days', price: '$0.80', inStock: true },
+        { id: 'pkg-br-30d', days: '30 Days', price: '$1.50', inStock: true },
+      ],
+      subtitle: 'PC / Emulator • 3 Plans',
       description: 'BR Mods Silent Aim PC & Emulator edition.',
       logoUrl: '',
       inStock: true,
@@ -249,7 +331,11 @@ function createDefaultProducts(): BusinessProduct[] {
       category: 'OTHER',
       platform: 'android',
       price: '$0.80',
-      subtitle: 'Android APKMod',
+      packages: [
+        { id: 'pkg-po-3d', days: '3 Days', price: '$0.80', inStock: true },
+        { id: 'pkg-po-7d', days: '7 Days', price: '$1.48', inStock: true },
+      ],
+      subtitle: 'Android APKMod • 2 Plans',
       description: 'Pato Orange APKMod for Android.',
       logoUrl: '',
       inStock: true,
@@ -400,6 +486,29 @@ export function getBusinessStore(
         Array.isArray(parsed.deletedProductIds) ? parsed.deletedProductIds.map((x: any) => String(x)) : []
       );
       let upgradedFromMaster = false;
+
+      // Backfill empty packages on legacy default placeholder products so all panels show Hours/Days & Prices
+      const defaultTemplates = createDefaultProducts();
+      const defaultById = new Map(defaultTemplates.map((dp) => [dp.id, dp]));
+      products = products.map((p) => {
+        if (
+          DEFAULT_PLACEHOLDER_IDS.has(p.id) &&
+          (!Array.isArray(p.packages) || p.packages.length === 0) &&
+          p.source !== 'manual'
+        ) {
+          const tpl = defaultById.get(p.id);
+          if (tpl && Array.isArray(tpl.packages) && tpl.packages.length > 0) {
+            upgradedFromMaster = true;
+            return {
+              ...p,
+              packages: tpl.packages,
+              price: deriveDisplayPrice(p.price, tpl.packages),
+              subtitle: p.subtitle && p.subtitle.includes('Plan') ? p.subtitle : tpl.subtitle,
+            };
+          }
+        }
+        return p;
+      });
 
       if (
         filePath !== masterTemplatePath &&

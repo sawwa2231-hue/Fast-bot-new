@@ -1737,6 +1737,10 @@ Type ".menu" to explore our services.
         lowerBiz === ".panal" ||
         lowerBiz === `${bizPrefix}panel` ||
         lowerBiz === ".panel" ||
+        lowerBiz === `${bizPrefix}panels` ||
+        lowerBiz === ".panels" ||
+        lowerBiz === `${bizPrefix}start` ||
+        lowerBiz === ".start" ||
         lowerBiz === `${bizPrefix}guild` ||
         lowerBiz === ".guild";
       const isPayApkCmd =
@@ -8505,6 +8509,16 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       for (const u of urls) {
         btn.addUrl(u.displayText, u.url);
       }
+      if (buttons.length > 3) {
+        try {
+          btn.setBottomSheet({
+            in_thread_buttons_limit: Math.min(buttons.length + urls.length, 10),
+            divider_indices: [],
+            list_title: options.title || "Select Option",
+            button_title: "🔑 Select Days / Hours",
+          });
+        } catch {}
+      }
       const sent = await btn.send(jid, {
         userJid: this.sock.user?.id,
       });
@@ -8578,11 +8592,19 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
 
   formatBusinessPackagesLines(product: BusinessProduct): string {
     if (Array.isArray(product.packages) && product.packages.length > 0) {
+      const numEmojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
+      const hasInStockPkg = product.packages.some((pk) => pk.inStock !== false);
+      let seq = 0;
       return [
-        `🔑 *Key Prices (Days / Price):*`,
-        ...product.packages.map(
-          (pk) => `  • 📅 *${pk.days}:* ${pk.price}${pk.inStock === false ? " _(Out of Stock)_" : ""}`
-        ),
+        `🔑 *Key Plans (Hours / Days & Price):*`,
+        ...product.packages.map((pk) => {
+          const isOos = hasInStockPkg && pk.inStock === false;
+          const badge = isOos ? "❌" : numEmojis[seq] || `${seq + 1}.`;
+          if (!isOos) seq++;
+          const isHour = /\b(hr|hrs|hour|hours)\b/i.test(pk.days || "");
+          const icon = isHour ? "⏱️" : "📅";
+          return `  ${badge} ${icon} *${pk.days}* — ${pk.price}${pk.inStock === false ? " _(Out of Stock)_" : ""}`;
+        }),
       ].join("\n");
     }
     return `💰 *Price:* ${product.price}`;
@@ -8679,31 +8701,175 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
     };
   }
 
-  /** PHASE 1 — Welcome Card with GUILD SERVICE & PANEL SERVICE Native Buttons */
-  async sendGuildWelcomeCard(jid: string, msg: any, brandName = "YASHI HALLS") {
+  /** PHASE 1 — Store Welcome Card with Panel vs Glory Bot Native Buttons (Works for all Business Bot tenants) */
+  async sendBusinessWelcomeCard(
+    jid: string,
+    msg: any,
+    store: BusinessStoreData,
+    brandName = "YASHI HALLS"
+  ) {
     this.markBusinessCustomerWelcomed(jid, msg);
+    const hasCustomLogo = Boolean(store.mainLogoUrl && store.mainLogoUrl.trim());
     let imgBuf: Buffer | null = null;
-    try {
-      imgBuf = await renderWelcomeCardPng(brandName);
-    } catch {
-      imgBuf = null;
+    if (hasCustomLogo) {
+      imgBuf = await this.resolveBusinessImageBuffer(store.mainLogoUrl);
+    } else {
+      try {
+        imgBuf = await this.resolveBusinessImageBuffer("");
+      } catch {
+        imgBuf = null;
+      }
+      if (!imgBuf) {
+        try {
+          imgBuf = await renderWelcomeCardPng(brandName);
+        } catch {
+          imgBuf = null;
+        }
+      }
     }
+
+    const storeTitle = (store.storeName || brandName || "YASHI BUSINESS STORE").trim();
+    const panelBtnLabel = (store.panelButtonText || "📱 මොබයිල් පැනල්").trim();
+    const gloryBtnLabel = (store.gloryButtonText || "🔥 Free Fire Glory Bot").trim();
+    const welcomeBody = (
+      store.welcomeText ||
+      "ආයුබෝවන්! 👋\nඔබට අවශ්‍ය වන්නේ *මොබයිල් පැනල්* ද නැතිනම් *Free Fire Glory Bot* ද?\nපහත බටන් වලින් කැමති එක තෝරන්න 👇"
+    ).trim();
+
     this.businessChatState.set(jid, { step: "welcome", updatedAt: Date.now() });
     await this.sendBusinessButtonMessage(jid, msg, {
       image: imgBuf,
-      title: `WELCOME TO ${brandName.toUpperCase()}`,
-      text: [
-        `Welcome to *${brandName}*!`,
-        `What service would you like today?`,
-        ``,
-        `1️⃣ *GUILD SERVICE* — Automated Free Fire Glory Bots (4 / 8 / 12 / 16 Bots)`,
-        `2️⃣ *PANEL SERVICE* — Browse Verified Panels & Keys`,
-      ].join("\n"),
-      footer: `${brandName} • Interactive Order System`,
+      title: `🏪 ${storeTitle}`,
+      text: welcomeBody,
+      footer: `${storeTitle} • Select Service`,
       buttons: [
-        { id: "guild_svc_start", text: "⚔️ GUILD SERVICE" },
-        { id: "panel_svc_start", text: "🖥️ PANEL SERVICE" },
+        { id: "panel_svc_start", text: panelBtnLabel },
+        { id: "guild_svc_start", text: gloryBtnLabel },
       ],
+    });
+  }
+
+  async sendGuildWelcomeCard(jid: string, msg: any, brandName = "YASHI HALLS") {
+    const store = getBusinessStore(this.userId);
+    await this.sendBusinessWelcomeCard(jid, msg, store, brandName);
+  }
+
+  /** STEP 2 (After Tap Panel) — Ask Customer to Pick Android / iOS / All Panels */
+  async sendBusinessPlatformMenu(jid: string, msg: any, store: BusinessStoreData) {
+    const allProducts = Array.isArray(store.products) ? store.products : [];
+    const panelProducts = allProducts.filter((p) => p.platform !== "glory_bot");
+
+    if (panelProducts.length === 0) {
+      this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
+      await this.sendBusinessCatalogAppMenu(jid, msg, store);
+      return;
+    }
+
+    const androidCount = panelProducts.filter(
+      (p) => p.platform === "android" || p.platform === "android_ios"
+    ).length;
+    const iosCount = panelProducts.filter(
+      (p) => p.platform === "ios" || p.platform === "android_ios"
+    ).length;
+    const pcCount = panelProducts.filter((p) => p.platform === "pc").length;
+
+    const imgBuf = await this.resolveBusinessImageBuffer(store.mainLogoUrl);
+    const storeTitle = (store.storeName || "YASHI BUSINESS STORE").trim();
+
+    const buttons: Array<{ id: string; text: string }> = [];
+    if (androidCount > 0) {
+      buttons.push({ id: "biz_plat:android", text: "🤖 Android Only" });
+    }
+    if (iosCount > 0) {
+      buttons.push({ id: "biz_plat:ios", text: "🍎 iOS Only" });
+    }
+    buttons.push({
+      id: "biz_all_ui_menu",
+      text: pcCount > 0 ? "📋 All Panels & PC" : "📋 All Panels",
+    });
+
+    const lines = [
+      `ඔබ භාවිතා කරන Device එක / Platform එක තෝරන්න 👇`,
+      ``,
+      androidCount > 0 ? `• 🤖 *Android Only* — ${androidCount} Panels` : "",
+      iosCount > 0 ? `• 🍎 *iOS Only* — ${iosCount} Panels` : "",
+      pcCount > 0 ? `• 💻 *PC / Emulator* — ${pcCount} Panels` : "",
+      `• 📋 *All Panels* — ${panelProducts.length} Panels`,
+    ].filter(Boolean);
+
+    this.businessChatState.set(jid, { step: "platform", updatedAt: Date.now() });
+    await this.sendBusinessButtonMessage(jid, msg, {
+      image: imgBuf,
+      title: `📱 SELECT PLATFORM • ${storeTitle}`,
+      text: lines.join("\n"),
+      footer: `${storeTitle} • Choose Android or iOS`,
+      buttons,
+    });
+  }
+
+  /** Glory Bot Fallback for non-master Business tenants (or when auto guild flow is disabled) */
+  async sendBusinessGloryBotFallback(
+    jid: string,
+    msg: any,
+    store: BusinessStoreData,
+    ownerDigits: string
+  ) {
+    const storeTitle = (store.storeName || "YASHI BUSINESS STORE").trim();
+    const gloryProducts = (store.products || []).filter(
+      (p) =>
+        p.platform === "glory_bot" ||
+        p.category.toUpperCase().includes("GLORY") ||
+        p.name.toLowerCase().includes("glory")
+    );
+
+    if (gloryProducts.length === 1) {
+      await this.sendBusinessSingleProductCard(
+        jid,
+        msg,
+        gloryProducts[0],
+        storeTitle,
+        store.mainLogoUrl,
+        "biz_all_ui_menu",
+        "📋 All Panels"
+      );
+      return;
+    }
+
+    if (gloryProducts.length > 1) {
+      await this.sendBusinessCategoryCards(
+        jid,
+        msg,
+        "FREE FIRE GLORY BOT",
+        gloryProducts,
+        storeTitle,
+        store.mainLogoUrl,
+        "🔥 Free Fire Glory Bot",
+        "biz_home",
+        "🏠 Main Menu"
+      );
+      return;
+    }
+
+    const imgBuf = await this.resolveBusinessImageBuffer(store.mainLogoUrl);
+    await this.sendBusinessButtonMessage(jid, msg, {
+      image: imgBuf,
+      title: `🔥 FREE FIRE GLORY BOT • ${storeTitle}`,
+      text: [
+        `🔥 *Free Fire Guild Glory Bot Service*`,
+        ``,
+        `ඔබගේ Free Fire Guild එකට ස්වයංක්‍රීය Glory Bot පැකේජ (4 / 8 / 12 / 16 Bots) ලබා ගැනීමට හෝ මිල ගණන් දැනගැනීමට අපගේ Owner සම්බන්ධ කරගන්න 👇`,
+        ownerDigits ? `📞 *WhatsApp:* https://wa.me/${ownerDigits}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      footer: `${storeTitle} • Glory Bot Service`,
+      buttons: [
+        { id: "panel_svc_start", text: store.panelButtonText || "📱 මොබයිල් පැනල්" },
+        { id: "biz_home", text: "🏠 Main Menu" },
+      ],
+      urls: ownerDigits
+        ? [{ displayText: "💬 Contact Owner", url: `https://wa.me/${ownerDigits}` }]
+        : [],
     });
   }
 
@@ -9439,20 +9605,51 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
     return `${prefix}${slug}`;
   }
 
+  filterBusinessProductsByPlatform(
+    products: BusinessProduct[],
+    platformFilter?: "android" | "ios" | "pc"
+  ): BusinessProduct[] {
+    if (!platformFilter) return products;
+    const filtered = products.filter((p) => {
+      if (platformFilter === "android") {
+        return p.platform === "android" || p.platform === "android_ios";
+      }
+      if (platformFilter === "ios") {
+        return p.platform === "ios" || p.platform === "android_ios";
+      }
+      if (platformFilter === "pc") {
+        return p.platform === "pc";
+      }
+      return true;
+    });
+    return filtered.length > 0 ? filtered : products;
+  }
+
   async sendBusinessCatalogTextFallback(
     jid: string,
     msg: any,
     store: BusinessStoreData,
-    prefix: string
+    prefix: string,
+    platformFilter?: "android" | "ios" | "pc"
   ) {
     if (!this.sock) return;
-    const products = Array.isArray(store.products) ? store.products : [];
+    const allProducts = Array.isArray(store.products) ? store.products : [];
+    const products = this.filterBusinessProductsByPlatform(allProducts, platformFilter);
     const orderedCats = Array.from(
       new Set([...(store.categories || []), ...products.map((p) => p.category)])
     ).filter((cat) => products.some((p) => p.category === cat));
 
+    const platformTitle =
+      platformFilter === "android"
+        ? "ANDROID PANELS"
+        : platformFilter === "ios"
+        ? "iOS PANELS"
+        : platformFilter === "pc"
+        ? "PC PANELS"
+        : "PANELS MENU";
+
     const header = [
-      `🛍️ *${store.storeName || "YASHI BUSINESS STORE"} — PANELS MENU*`,
+      `🛍️ *${store.storeName || "YASHI BUSINESS STORE"} — ${platformTitle}*`,
       `📌 _කැමති Panel Command එක Send කර Day Package එක තෝරා Order කරන්න 👇_`,
       ``,
     ].join("\n");
@@ -9504,11 +9701,13 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
   async sendBusinessCatalogAppMenu(
     jid: string,
     msg: any,
-    store: BusinessStoreData
+    store: BusinessStoreData,
+    platformFilter?: "android" | "ios" | "pc"
   ) {
     if (!this.sock) return;
     const prefix = this.state.config.prefix || ".";
-    const products = Array.isArray(store.products) ? store.products : [];
+    const allProducts = Array.isArray(store.products) ? store.products : [];
+    const products = this.filterBusinessProductsByPlatform(allProducts, platformFilter);
 
     if (products.length === 0) {
       await this.sock.sendMessage(
@@ -9520,7 +9719,7 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
     }
 
     if (!this.isUiMenuSupported(msg, jid)) {
-      await this.sendBusinessCatalogTextFallback(jid, msg, store, prefix);
+      await this.sendBusinessCatalogTextFallback(jid, msg, store, prefix, platformFilter);
       return;
     }
 
@@ -9543,19 +9742,32 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       })
     );
 
-    const dynamicHeight = calculateBusinessCatalogHtmlHeight(store.categories, mappedItems);
+    const activeCategories = Array.from(
+      new Set([...(store.categories || []), ...products.map((p) => p.category)])
+    ).filter((cat) => products.some((p) => p.category === cat));
+
+    const dynamicHeight = calculateBusinessCatalogHtmlHeight(activeCategories, mappedItems);
 
     const markup = generateBusinessCatalogHtmlApp({
       storeName: store.storeName,
       prefix,
-      categories: store.categories,
+      categories: activeCategories,
       products: mappedItems,
       height: dynamicHeight,
     });
 
+    const cardTitle =
+      platformFilter === "android"
+        ? `🤖 ${store.storeName || "YASHI BUSINESS"} • ANDROID PANELS (${products.length})`
+        : platformFilter === "ios"
+        ? `🍎 ${store.storeName || "YASHI BUSINESS"} • iOS PANELS (${products.length})`
+        : platformFilter === "pc"
+        ? `💻 ${store.storeName || "YASHI BUSINESS"} • PC PANELS (${products.length})`
+        : `🛍️ ${store.storeName || "YASHI BUSINESS"} • PANELS MENU (${products.length})`;
+
     try {
       const result = await sendHtmlApp(this.sock, jid, markup, {
-        title: `🛍️ ${store.storeName || "YASHI BUSINESS"} • PANELS MENU (${products.length})`,
+        title: cardTitle,
         height: dynamicHeight,
         bypassDownload: true,
       });
@@ -9564,7 +9776,7 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
           this.trackSentMessageId({ key: { id: result.messageId } });
         }
         this.state.autoRepliesSentCount++;
-        this.addLog("INFO", `✅ [BIZ HTML APP] Delivered categorized App UI Card menu (${products.length} panels, ${dynamicHeight}px) to ${jid.split("@")[0]}`);
+        this.addLog("INFO", `✅ [BIZ HTML APP] Delivered categorized App UI Card menu (${products.length} panels, ${platformFilter || "all"}, ${dynamicHeight}px) to ${jid.split("@")[0]}`);
         return;
       }
       this.addLog("WARN", `[BIZ HTML APP] sendHtmlApp returned unsuccessful: ${result.error || "unknown error"}`);
@@ -9572,7 +9784,7 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       this.addLog("WARN", `[BIZ HTML APP] Failed sending HTML UI Menu: ${htmlErr?.message || htmlErr}`);
     }
 
-    await this.sendBusinessCatalogTextFallback(jid, msg, store, prefix);
+    await this.sendBusinessCatalogTextFallback(jid, msg, store, prefix, platformFilter);
   }
 
   async sendBusinessPanelDetailsByCommand(
@@ -9605,28 +9817,29 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       this.formatBusinessPackagesLines(product),
       product.description ? `\n📝 ${product.description}` : "",
       product.inStock && packages.length > 0
-        ? `\n👇 *මිලදී ගැනීමට අවශ්‍ය Day Package එක තෝරන්න:*`
+        ? `\n👇 *පහත Buttons වලින් හෝ අංකය (1, 2, 3...) Reply කර ඔබට අවශ්‍ය පැය / දවස් පැකේජය තෝරන්න:*`
         : "",
     ]
       .filter(Boolean)
       .join("\n");
 
     const availablePackages = packages.filter((pk) => pk.inStock !== false);
+    const selectablePackages = availablePackages.length > 0 ? availablePackages : packages;
     let buttons: Array<{ id: string; text: string }> = [];
     if (!product.inStock) {
       buttons = [
         { id: "biz_all_ui_menu", text: "📋 All Panels (.panal)" },
       ];
-    } else if (availablePackages.length > 1) {
+    } else if (selectablePackages.length > 1) {
       buttons = [
-        ...availablePackages.slice(0, 9).map((pk) => ({
+        ...selectablePackages.slice(0, 9).map((pk) => ({
           id: `biz_buy_pkg:${product.id}:${pk.id}`,
           text: `🔑 ${pk.days} • ${pk.price}`,
         })),
         { id: "biz_all_ui_menu", text: "📋 All Panels (.panal)" },
       ];
-    } else if (availablePackages.length === 1) {
-      const onlyPkg = availablePackages[0];
+    } else if (selectablePackages.length === 1) {
+      const onlyPkg = selectablePackages[0];
       buttons = [
         { id: `biz_buy_pkg:${product.id}:${onlyPkg.id}`, text: `🛒 Buy (${onlyPkg.days} • ${onlyPkg.price})` },
         { id: "biz_all_ui_menu", text: "📋 All Panels (.panal)" },
@@ -10115,42 +10328,131 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
         return;
       }
 
-      // 00-GUILD. INTERACTIVE GUILD ORDER FLOW (PHASES 1, 2, 3, 5, 6, 7, 8 — MASTER ADMIN TENANT ONLY)
-      if (guildFlowActive) {
-        // Phase 1 Trigger: Welcome Card (button or explicit keywords)
-        if (
-          trimmed === "guild_welcome_menu" ||
-          lower === ".guild" ||
-          lower === `${prefix.toLowerCase()}guild` ||
-          lower === ".start" ||
-          lower === "start" ||
-          lower === "guild service" ||
-          lower === "order"
-        ) {
-          if (lower === "guild service") {
-            await this.sendGuildQuantityMenu(jid, msg, brandName);
-          } else {
-            await this.sendGuildWelcomeCard(jid, msg, brandName);
-          }
-          return;
-        }
+      // 00-WELCOME. STORE SERVICE SELECTION CARD (.panal / .panel / .start / .guild / biz_home)
+      const isPanalCommand =
+        lower === `${prefix.toLowerCase()}panal` ||
+        lower === ".panal" ||
+        lower === `${prefix.toLowerCase()}panel` ||
+        lower === ".panel";
 
-        const isRecentWelcomeStep = Boolean(
-          chatStep === "welcome" && chatState && Date.now() - chatState.updatedAt <= 5 * 60 * 1000
-        );
+      const isWelcomeMenuTrigger =
+        isPanalCommand ||
+        trimmed === "biz_home" ||
+        trimmed === "guild_welcome_menu" ||
+        lower === `${prefix.toLowerCase()}guild` ||
+        lower === ".guild" ||
+        lower === `${prefix.toLowerCase()}start` ||
+        lower === ".start" ||
+        lower === "start" ||
+        lower === "order";
 
-        // Phase 1 Button 1: GUILD SERVICE -> Phase 2 Bot Quantity Menu
-        if (trimmed === "guild_svc_start" || (isRecentWelcomeStep && (trimmed === "1" || lower === "guild" || lower === "guild service"))) {
+      if (isWelcomeMenuTrigger) {
+        this.addLog("CMD", `🏪 [BUSINESS BOT] Welcome selection menu (${trimmed}) sent to ${senderNumber}`);
+        await this.sendBusinessWelcomeCard(jid, msg, store, brandName);
+        return;
+      }
+
+      const isRecentWelcomeStep = Boolean(
+        chatStep === "welcome" && chatState && Date.now() - chatState.updatedAt <= 10 * 60 * 1000
+      );
+      const panelBtnLower = (store.panelButtonText || "📱 මොබයිල් පැනල්").trim().toLowerCase();
+      const gloryBtnLower = (store.gloryButtonText || "🔥 Free Fire Glory Bot").trim().toLowerCase();
+
+      // Welcome Choice 1: MOBILE PANEL -> Platform Selection (Android Only vs iOS Only vs All)
+      if (
+        trimmed === "panel_svc_start" ||
+        (panelBtnLower && lower === panelBtnLower) ||
+        (isRecentWelcomeStep &&
+          (trimmed === "1" ||
+            lower === "panel" ||
+            lower === "panal" ||
+            lower === "panel service" ||
+            lower === "mobile panel" ||
+            lower.includes("මොබයිල් පැනල්")))
+      ) {
+        this.addLog("CMD", `📱 [BUSINESS BOT] Panel platform selector opened for ${senderNumber}`);
+        await this.sendBusinessPlatformMenu(jid, msg, store);
+        return;
+      }
+
+      // Welcome Choice 2: GLORY BOT -> Guild Bot Quantity Menu (Master Admin) or Store Glory Fallback
+      if (
+        trimmed === "guild_svc_start" ||
+        (gloryBtnLower && lower === gloryBtnLower) ||
+        (guildFlowActive && lower === "guild service") ||
+        (isRecentWelcomeStep &&
+          (trimmed === "2" ||
+            lower === "glory" ||
+            lower === "glory bot" ||
+            lower === "free fire glory bot" ||
+            lower === "guild" ||
+            lower === "guild service" ||
+            lower.includes("glory bot")))
+      ) {
+        if (guildFlowActive) {
           await this.sendGuildQuantityMenu(jid, msg, brandName);
-          return;
+        } else {
+          await this.sendBusinessGloryBotFallback(jid, msg, store, ownerDigits);
         }
+        return;
+      }
 
-        // Phase 1 Button 2: PANEL SERVICE -> Clean isolated Panel Catalog (.panal)
-        if (trimmed === "panel_svc_start" || (isRecentWelcomeStep && (trimmed === "2" || lower === "panel" || lower === "panal" || lower === "panel service"))) {
-          this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
-          await this.sendBusinessCatalogAppMenu(jid, msg, store);
-          return;
-        }
+      // Platform Selection (Step 2 after tapping Mobile Panel)
+      const isRecentPlatformStep = Boolean(
+        chatStep === "platform" && chatState && Date.now() - chatState.updatedAt <= 10 * 60 * 1000
+      );
+
+      if (
+        trimmed === "biz_plat:android" ||
+        (isRecentPlatformStep &&
+          (trimmed === "1" ||
+            lower === "android" ||
+            lower === "android only" ||
+            lower === "🤖 android only"))
+      ) {
+        this.addLog("CMD", `🤖 [BUSINESS BOT] Android panels catalog sent to ${senderNumber}`);
+        this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
+        await this.sendBusinessCatalogAppMenu(jid, msg, store, "android");
+        return;
+      }
+
+      if (
+        trimmed === "biz_plat:ios" ||
+        (isRecentPlatformStep &&
+          (trimmed === "2" ||
+            lower === "ios" ||
+            lower === "ios only" ||
+            lower === "🍎 ios only" ||
+            lower === "iphone"))
+      ) {
+        this.addLog("CMD", `🍎 [BUSINESS BOT] iOS panels catalog sent to ${senderNumber}`);
+        this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
+        await this.sendBusinessCatalogAppMenu(jid, msg, store, "ios");
+        return;
+      }
+
+      if (
+        trimmed === "biz_plat:pc" ||
+        (isRecentPlatformStep && (lower === "pc" || lower === "pc panels" || lower === "emulator"))
+      ) {
+        this.addLog("CMD", `💻 [BUSINESS BOT] PC panels catalog sent to ${senderNumber}`);
+        this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
+        await this.sendBusinessCatalogAppMenu(jid, msg, store, "pc");
+        return;
+      }
+
+      if (
+        isRecentPlatformStep &&
+        (trimmed === "3" || lower === "all" || lower === "all panels" || lower.includes("all panels"))
+      ) {
+        this.addLog("CMD", `📋 [BUSINESS BOT] All panels catalog sent to ${senderNumber}`);
+        this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
+        await this.sendBusinessCatalogAppMenu(jid, msg, store);
+        return;
+      }
+
+      // 00-GUILD. INTERACTIVE GUILD ORDER FLOW (PHASES 2, 3, 5, 6, 7, 8 — MASTER ADMIN TENANT ONLY)
+      if (guildFlowActive) {
 
         // Phase 2 Selection: 4 / 8 / 12 / 16 BOTS -> Phase 3 Premium Payment Card
         if (trimmed.startsWith("guild_qty:")) {
@@ -10304,21 +10606,12 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
         }
       }
 
-      // 0A. SERVICE MENU (.panal / .panel) & ALL PANELS BUTTON (biz_all_ui_menu)
-      const isPanalCommand =
-        lower === `${prefix.toLowerCase()}panal` ||
-        lower === ".panal" ||
-        lower === `${prefix.toLowerCase()}panel` ||
-        lower === ".panel";
-
-      if (isPanalCommand) {
-        this.addLog("CMD", `💼 [BUSINESS BOT] ${trimmed} panel catalog requested by ${senderNumber}`);
-        this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
-        await this.sendBusinessCatalogAppMenu(jid, msg, store);
-        return;
-      }
-
-      if (trimmed === "biz_all_ui_menu") {
+      // 0A. DIRECT ALL PANELS UI BUTTON (biz_all_ui_menu) & .panels SHORTCUT
+      if (
+        trimmed === "biz_all_ui_menu" ||
+        lower === `${prefix.toLowerCase()}panels` ||
+        lower === ".panels"
+      ) {
         this.addLog("CMD", `💼 [BUSINESS BOT] All Panels UI Catalog requested by ${senderNumber}`);
         this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
         await this.sendBusinessCatalogAppMenu(jid, msg, store);
@@ -10393,19 +10686,21 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       if (chatStep === "package" && chatState?.productId) {
         const activeProduct = store.products.find((p) => p.id === chatState.productId);
         const pkgs = Array.isArray(activeProduct?.packages) ? activeProduct!.packages! : [];
-        if (activeProduct && pkgs.length > 0) {
+        const availablePkgs = pkgs.filter((pk) => pk.inStock !== false);
+        const selectablePkgs = availablePkgs.length > 0 ? availablePkgs : pkgs;
+        if (activeProduct && selectablePkgs.length > 0) {
           const numMatch = trimmed.match(/^\d+$/);
           let matchedPkg: BusinessPricePackage | undefined;
           if (numMatch) {
             const idx = Number(trimmed) - 1;
-            if (idx >= 0 && idx < Math.min(pkgs.length, 9)) {
-              matchedPkg = pkgs[idx];
-            } else if (idx === Math.min(pkgs.length, 9)) {
+            if (idx >= 0 && idx < selectablePkgs.length) {
+              matchedPkg = selectablePkgs[idx];
+            } else if (idx === Math.min(selectablePkgs.length, 9)) {
               await this.sendBusinessCatalogAppMenu(jid, msg, store);
               return;
             }
           } else {
-            matchedPkg = pkgs.find(
+            matchedPkg = selectablePkgs.find(
               (pk) =>
                 pk.days.toLowerCase() === lower ||
                 lower.includes(pk.days.toLowerCase()) ||
@@ -10461,16 +10756,18 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       }
 
       // PHASE 1 WELCOME CARD — STRICTLY ONCE PER CUSTOMER (persisted in welcomed_customers.json)
-      if (!isGroup && guildFlowActive && aoSettings.welcomeOnFirstMessage) {
+      if (!isGroup && (!guildFlowActive || aoSettings.welcomeOnFirstMessage)) {
         const alreadyWelcomed = this.hasReceivedBusinessWelcome(jid, msg);
         if (!alreadyWelcomed && !trimmed.startsWith(prefix) && !trimmed.startsWith(".")) {
           this.markBusinessCustomerWelcomed(jid, msg);
-          const awaitingCfg = getActiveCustomerAwaitingGuildConfigOrder(this.userId, jid);
-          if (awaitingCfg) {
-            await sendPhase5GuildConfigCard(this.userId, awaitingCfg, this.getAutoOrderWhatsAppDispatcher());
-            return;
+          if (guildFlowActive) {
+            const awaitingCfg = getActiveCustomerAwaitingGuildConfigOrder(this.userId, jid);
+            if (awaitingCfg) {
+              await sendPhase5GuildConfigCard(this.userId, awaitingCfg, this.getAutoOrderWhatsAppDispatcher());
+              return;
+            }
           }
-          await this.sendGuildWelcomeCard(jid, msg, brandName);
+          await this.sendBusinessWelcomeCard(jid, msg, store, brandName);
           return;
         }
       }
