@@ -9,7 +9,7 @@
       "isSuspended": false,
       "botStatus": "online",
       "createdAt": "2026-09-17T23:16:47.029Z",
-      "lastActive": "2026-11-28T15:34:36.533Z",
+      "lastActive": "2026-11-29T03:06:07.133Z",
       "adminNote": "Master Administrator & Owner Account",
       "mediaUsed": 12,
       "aiUsed": 45,
@@ -120,6 +120,32 @@
       "botStatus": "none",
       "createdAt": "2026-11-28T15:34:37.539Z",
       "lastActive": "2026-11-28T15:34:37.539Z",
+      "mediaUsed": 0,
+      "aiUsed": 0
+    },
+    "verify_nonadmin_tmp": {
+      "id": "verify_nonadmin_tmp",
+      "email": "customer_verify_tmp@example.com",
+      "username": "VerifyCustomer",
+      "plan": "mini",
+      "coins": 5,
+      "isSuspended": false,
+      "botStatus": "none",
+      "createdAt": "2026-11-29T03:10:53.770Z",
+      "lastActive": "2026-11-29T03:11:23.454Z",
+      "mediaUsed": 0,
+      "aiUsed": 0
+    },
+    "user_epavenav_gmail_com": {
+      "id": "user_epavenav_gmail_com",
+      "email": "epavenav@gmail.com",
+      "username": "EpaAdmin",
+      "plan": "mini",
+      "coins": 5,
+      "isSuspended": false,
+      "botStatus": "none",
+      "createdAt": "2026-11-29T03:10:53.794Z",
+      "lastActive": "2026-11-29T03:11:23.475Z",
       "mediaUsed": 0,
       "aiUsed": 0
     }

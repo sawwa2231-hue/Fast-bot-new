@@ -13,7 +13,7 @@ import {
   saveBusinessStore,
 } from './businessStore';
 import {
-  isMasterGloryAdminTenant,
+  isAuthorizedAdminTenant,
   MASTER_GLORY_BUSINESS_TENANT,
 } from './autoOrderService';
 
@@ -213,26 +213,67 @@ export function maskDripClientKey(key: string): string {
   return `${clean.slice(0, 6)}••••••${clean.slice(-4)}`;
 }
 
-export function resolveDripClientApiKey(tenantId: string): {
+function findFallbackAdminDripVault(excludeSafeId?: string): DripClientVaultData | null {
+  if (excludeSafeId !== MASTER_GLORY_BUSINESS_TENANT) {
+    const masterVault = readVault(MASTER_GLORY_BUSINESS_TENANT);
+    if (decryptSecret(masterVault.encryptedApiKey)) {
+      return masterVault;
+    }
+  }
+  try {
+    const sessionsRoot = path.resolve(process.cwd(), 'data', 'sessions');
+    if (!fs.existsSync(sessionsRoot)) return null;
+    const entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === excludeSafeId || !entry.name.endsWith('__business')) continue;
+      if (!isAuthorizedAdminTenant(entry.name)) continue;
+      const vault = readVault(entry.name);
+      if (decryptSecret(vault.encryptedApiKey)) {
+        return vault;
+      }
+    }
+  } catch {
+    // ignore scan errors
+  }
+  return null;
+}
+
+export function resolveDripClientApiKey(
+  tenantId: string,
+  options?: { forceAdmin?: boolean }
+): {
   apiKey: string;
   source: 'vault' | 'env' | 'none';
   vault: DripClientVaultData;
 } {
-  if (!isMasterGloryAdminTenant(tenantId)) {
+  if (!options?.forceAdmin && !isAuthorizedAdminTenant(tenantId)) {
     return { apiKey: '', source: 'none', vault: {} };
   }
 
   let vault = readVault(tenantId);
   let vaultKey = decryptSecret(vault.encryptedApiKey);
-
-  // If Master Admin logged in via another UID mapped to sawrikasuraj759@gmail.com, check canonical admin vault
   const safeId = sanitizeTenantId(tenantId);
-  if (!vaultKey && safeId !== MASTER_GLORY_BUSINESS_TENANT) {
-    const masterVault = readVault(MASTER_GLORY_BUSINESS_TENANT);
-    const masterKey = decryptSecret(masterVault.encryptedApiKey);
-    if (masterKey) {
-      vaultKey = masterKey;
-      vault = { ...masterVault, ...vault, encryptedApiKey: masterVault.encryptedApiKey };
+
+  if (!vaultKey || !vault.lastBalance || !vault.lastProductCount || !vault.lastSyncedAt) {
+    const fallbackVault = findFallbackAdminDripVault(safeId);
+    if (fallbackVault) {
+      const fallbackKey = decryptSecret(fallbackVault.encryptedApiKey);
+      if (!vaultKey && fallbackKey) {
+        vaultKey = fallbackKey;
+      }
+      vault = {
+        ...fallbackVault,
+        ...vault,
+        encryptedApiKey: vault.encryptedApiKey || fallbackVault.encryptedApiKey,
+        lastSyncedAt: vault.lastSyncedAt || fallbackVault.lastSyncedAt,
+        lastBalanceCheckedAt: vault.lastBalanceCheckedAt || fallbackVault.lastBalanceCheckedAt,
+        lastAccountEmail: vault.lastAccountEmail || fallbackVault.lastAccountEmail,
+        lastAccountName: vault.lastAccountName || fallbackVault.lastAccountName,
+        lastBalance: vault.lastBalance || fallbackVault.lastBalance,
+        lastCurrency: vault.lastCurrency || fallbackVault.lastCurrency,
+        lastProductCount: vault.lastProductCount ?? fallbackVault.lastProductCount,
+        lastVariantCount: vault.lastVariantCount ?? fallbackVault.lastVariantCount,
+      };
     }
   }
 
@@ -246,9 +287,13 @@ export function resolveDripClientApiKey(tenantId: string): {
   return { apiKey: '', source: 'none', vault };
 }
 
-export function saveDripClientApiKey(tenantId: string, apiKey: string): void {
-  if (!isMasterGloryAdminTenant(tenantId)) {
-    throw new Error('DripClient API settings are strictly restricted to Master Admin (sawrikasuraj759@gmail.com).');
+export function saveDripClientApiKey(
+  tenantId: string,
+  apiKey: string,
+  options?: { forceAdmin?: boolean }
+): void {
+  if (!options?.forceAdmin && !isAuthorizedAdminTenant(tenantId)) {
+    throw new Error('DripClient API settings are strictly restricted to authorized Admin accounts.');
   }
   const clean = String(apiKey || '').trim();
   const vault = readVault(tenantId);
@@ -260,8 +305,8 @@ export function saveDripClientApiKey(tenantId: string, apiKey: string): void {
   writeVault(tenantId, vault);
 }
 
-export function getDripClientStatus(tenantId: string) {
-  if (!isMasterGloryAdminTenant(tenantId)) {
+export function getDripClientStatus(tenantId: string, forceAdmin = false) {
+  if (!forceAdmin && !isAuthorizedAdminTenant(tenantId)) {
     return {
       dripAdminAuthorized: false,
       configured: false,
@@ -277,7 +322,7 @@ export function getDripClientStatus(tenantId: string) {
       lastVariantCount: null,
     };
   }
-  const { apiKey, source, vault } = resolveDripClientApiKey(tenantId);
+  const { apiKey, source, vault } = resolveDripClientApiKey(tenantId, { forceAdmin });
   return {
     dripAdminAuthorized: true,
     configured: Boolean(apiKey),
@@ -347,19 +392,27 @@ export async function fetchDripClientBalance(apiKey: string): Promise<DripClient
   return dripClientGet<DripClientBalanceResponse>('balance.php', apiKey);
 }
 
-export async function refreshLiveDripClientBalance(tenantId: string) {
-  if (!isMasterGloryAdminTenant(tenantId)) {
-    throw new Error('DripClient API access is strictly restricted to Master Admin (sawrikasuraj759@gmail.com).');
+export async function refreshLiveDripClientBalance(
+  tenantId: string,
+  options?: { forceAdmin?: boolean }
+) {
+  const forceAdmin = Boolean(options?.forceAdmin);
+  if (!forceAdmin && !isAuthorizedAdminTenant(tenantId)) {
+    throw new Error('DripClient API access is strictly restricted to authorized Admin accounts.');
   }
-  const { apiKey } = resolveDripClientApiKey(tenantId);
+  const { apiKey, vault: resolvedVault } = resolveDripClientApiKey(tenantId, { forceAdmin });
   if (!apiKey) {
-    return { live: false, status: getDripClientStatus(tenantId) };
+    return { live: false, status: getDripClientStatus(tenantId, forceAdmin) };
   }
   const accountInfo = await fetchDripClientBalance(apiKey);
   const existingVault = readVault(tenantId);
   const checkedAt = new Date().toISOString();
   const nextVault: DripClientVaultData = {
+    ...resolvedVault,
     ...existingVault,
+    ...(resolvedVault.encryptedApiKey && !existingVault.encryptedApiKey
+      ? { encryptedApiKey: resolvedVault.encryptedApiKey }
+      : {}),
     lastBalanceCheckedAt: checkedAt,
     ...(accountInfo.email ? { lastAccountEmail: accountInfo.email } : {}),
     ...(accountInfo.name ? { lastAccountName: accountInfo.name } : {}),
@@ -370,7 +423,7 @@ export async function refreshLiveDripClientBalance(tenantId: string) {
   return {
     live: true,
     account: accountInfo,
-    status: getDripClientStatus(tenantId),
+    status: getDripClientStatus(tenantId, forceAdmin),
   };
 }
 
@@ -628,18 +681,19 @@ export function buildProductsFromDripClientVariants(
 
 export async function syncDripClientProductsToStore(
   tenantId: string,
-  options?: { apiKey?: string }
+  options?: { apiKey?: string; forceAdmin?: boolean }
 ): Promise<DripClientSyncResult> {
-  if (!isMasterGloryAdminTenant(tenantId)) {
-    throw new Error('DripClient API sync is strictly restricted to Master Admin (sawrikasuraj759@gmail.com).');
+  const forceAdmin = Boolean(options?.forceAdmin);
+  if (!forceAdmin && !isAuthorizedAdminTenant(tenantId)) {
+    throw new Error('DripClient API sync is strictly restricted to authorized Admin accounts.');
   }
 
   const cleanOverrideKey = String(options?.apiKey || '').trim();
   if (cleanOverrideKey) {
-    saveDripClientApiKey(tenantId, cleanOverrideKey);
+    saveDripClientApiKey(tenantId, cleanOverrideKey, { forceAdmin });
   }
 
-  const { apiKey } = resolveDripClientApiKey(tenantId);
+  const { apiKey, vault: resolvedVault } = resolveDripClientApiKey(tenantId, { forceAdmin });
   if (!apiKey) {
     throw new Error('DripClient API key is missing. Provide a valid API key first.');
   }
@@ -653,7 +707,7 @@ export async function syncDripClientProductsToStore(
     throw new Error('DripClient API returned 0 products.');
   }
 
-  const store = getBusinessStore(tenantId);
+  const store = getBusinessStore(tenantId, { isAdmin: true });
   const nextProducts = buildProductsFromDripClientVariants(variants, store.products);
 
   const nextCategories = Array.from(
@@ -671,17 +725,26 @@ export async function syncDripClientProductsToStore(
   });
 
   const syncedAt = new Date().toISOString();
-  const vault = readVault(tenantId);
-  vault.lastSyncedAt = syncedAt;
-  vault.lastBalanceCheckedAt = syncedAt;
-  vault.lastProductCount = nextProducts.length;
-  vault.lastVariantCount = variants.length;
-  if (accountInfo) {
-    vault.lastAccountEmail = accountInfo.email;
-    vault.lastAccountName = accountInfo.name;
-    vault.lastBalance = accountInfo.balance;
-    vault.lastCurrency = accountInfo.currency || 'USD';
-  }
+  const existingVault = readVault(tenantId);
+  const vault: DripClientVaultData = {
+    ...resolvedVault,
+    ...existingVault,
+    ...(resolvedVault.encryptedApiKey && !existingVault.encryptedApiKey
+      ? { encryptedApiKey: resolvedVault.encryptedApiKey }
+      : {}),
+    lastSyncedAt: syncedAt,
+    lastBalanceCheckedAt: syncedAt,
+    lastProductCount: nextProducts.length,
+    lastVariantCount: variants.length,
+    ...(accountInfo
+      ? {
+          lastAccountEmail: accountInfo.email,
+          lastAccountName: accountInfo.name,
+          lastBalance: accountInfo.balance,
+          lastCurrency: accountInfo.currency || 'USD',
+        }
+      : {}),
+  };
   writeVault(tenantId, vault);
 
   const inStockProducts = nextProducts.filter((p) => p.inStock).length;

@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import {
-  isMasterGloryAdminTenant,
+  isAuthorizedAdminTenant,
   MASTER_GLORY_BUSINESS_TENANT,
 } from './autoOrderService';
 
@@ -375,7 +375,11 @@ export function normalizeProductsWithCommands(products: BusinessProduct[]): Busi
   });
 }
 
-export function getBusinessStore(userId: string): BusinessStoreData {
+export function getBusinessStore(
+  userId: string,
+  options?: { isAdmin?: boolean }
+): BusinessStoreData {
+  const isAdminTenant = Boolean(options?.isAdmin || isAuthorizedAdminTenant(userId));
   const filePath = getStoreFilePath(userId);
   const masterTemplatePath = getStoreFilePath(MASTER_GLORY_BUSINESS_TENANT);
   if (fs.existsSync(filePath)) {
@@ -391,15 +395,12 @@ export function getBusinessStore(userId: string): BusinessStoreData {
           : [...DEFAULT_CATEGORIES];
 
       const hasSyncedDrip = products.some((p) => p.source === 'dripclient' || p.id.startsWith('dc-prod-'));
-      const onlyDefaultPlaceholders =
-        products.length > 0 && products.every((p) => DEFAULT_PLACEHOLDER_IDS.has(p.id));
       let upgradedFromMaster = false;
 
       if (
         !hasSyncedDrip &&
-        onlyDefaultPlaceholders &&
         filePath !== masterTemplatePath &&
-        isMasterGloryAdminTenant(userId) &&
+        isAdminTenant &&
         fs.existsSync(masterTemplatePath)
       ) {
         try {
@@ -408,7 +409,16 @@ export function getBusinessStore(userId: string): BusinessStoreData {
             Array.isArray(tplParsed?.products) &&
             tplParsed.products.some((p: any) => p?.source === 'dripclient' || String(p?.id || '').startsWith('dc-prod-'))
           ) {
-            products = normalizeProductsWithCommands(tplParsed.products);
+            const dripProducts = tplParsed.products.filter(
+              (p: any) => p?.source === 'dripclient' || String(p?.id || '').startsWith('dc-prod-')
+            );
+            const customNonPlaceholders = products.filter(
+              (p) =>
+                !DEFAULT_PLACEHOLDER_IDS.has(p.id) &&
+                p.source !== 'dripclient' &&
+                !p.id.startsWith('dc-prod-')
+            );
+            products = normalizeProductsWithCommands([...dripProducts, ...customNonPlaceholders]);
             if (Array.isArray(tplParsed?.categories) && tplParsed.categories.length > 0) {
               categories = Array.from(new Set([...DEFAULT_CATEGORIES, ...categories, ...tplParsed.categories]));
             }
@@ -445,8 +455,7 @@ export function getBusinessStore(userId: string): BusinessStoreData {
 
   let initialCategories = [...DEFAULT_CATEGORIES];
   let initialProducts = normalizeProductsWithCommands(createDefaultProducts());
-  if (isMasterGloryAdminTenant(userId)) {
-    const masterTemplatePath = getStoreFilePath(MASTER_GLORY_BUSINESS_TENANT);
+  if (isAdminTenant) {
     if (filePath !== masterTemplatePath && fs.existsSync(masterTemplatePath)) {
       try {
         const tplRaw = fs.readFileSync(masterTemplatePath, 'utf-8');

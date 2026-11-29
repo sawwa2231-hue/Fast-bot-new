@@ -109,7 +109,7 @@ export const BusinessDashboardView: React.FC = () => {
           ? fetch('/api/auto-orders/dashboard', { headers }).catch(() => null)
           : Promise.resolve(null),
         fetch('/api/bot/status', { headers }).catch(() => null),
-        isMasterGloryAdmin
+        isAdmin
           ? fetch('/api/business-store/dripclient/status?live=1', { headers }).catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -149,12 +149,12 @@ export const BusinessDashboardView: React.FC = () => {
         businessBotNumber = d?.data?.pairedNumber || null;
       }
 
-      if (isMasterGloryAdmin && dripRes && dripRes.ok) {
+      if (isAdmin && dripRes && dripRes.ok) {
         const d = await dripRes.json();
         if (d?.success && d?.status) {
           setDripLiveStatus(d.status);
         }
-      } else if (!isMasterGloryAdmin) {
+      } else if (!isAdmin) {
         setDripLiveStatus(null);
       }
 
@@ -169,10 +169,10 @@ export const BusinessDashboardView: React.FC = () => {
     } finally {
       setLoadingMetrics(false);
     }
-  }, [hasBusinessAccess, businessBotUserId, isMasterGloryAdmin]);
+  }, [hasBusinessAccess, businessBotUserId, isAdmin, isMasterGloryAdmin]);
 
   const handleRefreshDripOverview = async () => {
-    if (!isMasterGloryAdmin || refreshingDrip) return;
+    if (!isAdmin || refreshingDrip) return;
     soundFX.playClick();
     setRefreshingDrip(true);
     try {
@@ -473,12 +473,16 @@ export const BusinessDashboardView: React.FC = () => {
                 </div>
               )}
 
-              {isMasterGloryAdmin && dripLiveStatus?.configured && (
+              {isAdmin && dripLiveStatus?.configured && (
                 <div className="rounded-2xl border border-emerald-500/35 bg-[#0A1016] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                   <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
+                    <div className="flex items-center gap-2.5 flex-wrap text-xs font-semibold text-slate-400">
                       <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span>DripClient Official Live Balance</span>
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold tracking-wider">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        API CONNECTED
+                      </span>
                     </div>
                     <div className="flex items-baseline gap-3 flex-wrap">
                       <span className="text-4xl sm:text-5xl font-extrabold font-mono tabular-nums tracking-tight text-emerald-400">
@@ -490,7 +494,7 @@ export const BusinessDashboardView: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-2 flex-wrap text-xs text-slate-400 font-mono tabular-nums">
                       <span className="font-sans font-medium text-slate-200">
-                        {dripLiveStatus.lastAccountName || 'Sawrika Suraj'}
+                        {dripLiveStatus.lastAccountName || 'DripClient Reseller'}
                       </span>
                       {dripLiveStatus.lastAccountEmail && (
                         <>
@@ -498,10 +502,18 @@ export const BusinessDashboardView: React.FC = () => {
                           <span>{dripLiveStatus.lastAccountEmail}</span>
                         </>
                       )}
-                      <span aria-hidden="true">·</span>
-                      <span>{dripLiveStatus.lastProductCount ?? 45} Panels</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{dripLiveStatus.lastVariantCount ?? 205} Day Plans</span>
+                      {dripLiveStatus.lastProductCount !== null && dripLiveStatus.lastProductCount !== undefined && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{dripLiveStatus.lastProductCount} Panels</span>
+                        </>
+                      )}
+                      {dripLiveStatus.lastVariantCount !== null && dripLiveStatus.lastVariantCount !== undefined && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{dripLiveStatus.lastVariantCount} Day Plans</span>
+                        </>
+                      )}
                       {dripLiveStatus.lastBalanceCheckedAt && (
                         <>
                           <span aria-hidden="true">·</span>

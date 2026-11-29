@@ -289,7 +289,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
     try {
       const [res, dripRes] = await Promise.all([
         fetch('/api/business-store', { headers: getBizHeaders() }),
-        isMasterGloryAdmin
+        isAdmin
           ? fetch('/api/business-store/dripclient/status?live=1', { headers: getBizHeaders() }).catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -309,21 +309,21 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
           }
         }
       }
-      if (isMasterGloryAdmin && dripRes && dripRes.ok) {
+      if (isAdmin && dripRes && dripRes.ok) {
         const dripJson = await dripRes.json();
         if (dripJson.success && dripJson.status) {
           setDripStatus(dripJson.status);
         }
-      } else if (!isMasterGloryAdmin) {
+      } else if (!isAdmin) {
         setDripStatus(null);
       }
     } catch {
       // ignore
     }
-  }, [authToken, getBizHeaders, isMasterGloryAdmin, isBusinessUnlocked]);
+  }, [authToken, getBizHeaders, isAdmin, isBusinessUnlocked]);
 
   const handleRefreshDripBalance = useCallback(async (silent = false) => {
-    if (!isMasterGloryAdmin || !authToken) return;
+    if (!isAdmin || !authToken) return;
     setIsRefreshingDripBalance(true);
     try {
       const res = await fetch('/api/business-store/dripclient/status?live=1', {
@@ -353,12 +353,12 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
     } finally {
       setIsRefreshingDripBalance(false);
     }
-  }, [authToken, getBizHeaders, isMasterGloryAdmin, addToast]);
+  }, [authToken, getBizHeaders, isAdmin, addToast]);
 
   const handleSyncDripClient = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!isMasterGloryAdmin) {
-      addToast('DripClient API is restricted to Master Admin (sawrikasuraj759@gmail.com).', 'error');
+    if (!isAdmin) {
+      addToast('DripClient API is restricted to authorized Admin accounts.', 'error');
       return;
     }
     soundFX.playClick();
@@ -485,7 +485,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
     }
     const creditTimer = isMasterGloryAdmin ? setInterval(fetchLiveFFGloryCredits, 20000) : null;
     const dripTimer =
-      isMasterGloryAdmin && sectionTab === 'store'
+      isAdmin && sectionTab === 'store'
         ? setInterval(() => {
             void handleRefreshDripBalance(true);
           }, 30000)
@@ -512,7 +512,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
       window.removeEventListener('yashi:open-biz-pay', onOpenPay);
       window.removeEventListener('yashi:open-biz-auto-orders', onOpenAutoOrders);
     };
-  }, [isBusinessUnlocked, fetchBusinessStore, fetchLiveFFGloryCredits, handleRefreshDripBalance, isMasterGloryAdmin, sectionTab]);
+  }, [isBusinessUnlocked, fetchBusinessStore, fetchLiveFFGloryCredits, handleRefreshDripBalance, isAdmin, isMasterGloryAdmin, sectionTab]);
 
   useEffect(() => {
     if (!isBusinessUnlocked) return;
@@ -1364,7 +1364,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
             <p className="text-xs text-slate-400 font-mono tabular-nums">{store?.products?.length || 0} products active</p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            {isMasterGloryAdmin && (
+            {isAdmin && (
               <button
                 type="button"
                 disabled={isSyncingDrip}
@@ -1393,13 +1393,23 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
         </div>
       )}
 
-      {isMasterGloryAdmin && sectionTab === 'store' && (showDripKeyInput || dripStatus?.configured) && (
+      {isAdmin && sectionTab === 'store' && (showDripKeyInput || dripStatus !== null) && (
         <div className="rounded-2xl bg-[#0a1220] border border-emerald-500/30 p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
+              <div className="flex items-center gap-2.5 flex-wrap text-xs font-semibold text-slate-400">
                 <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>DripClient Live Account Balance</span>
+                {dripStatus?.configured ? (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold tracking-wider">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    API CONNECTED
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-bold tracking-wider">
+                    KEY REQUIRED
+                  </span>
+                )}
               </div>
               {dripStatus?.configured ? (
                 <div className="flex items-baseline gap-2.5 flex-wrap">
@@ -1428,9 +1438,13 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span>{dripStatus.lastProductCount || store?.products?.length || 45} Panels</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{dripStatus.lastVariantCount || 205} Day Plans</span>
+                    <span>{dripStatus.lastProductCount ?? store?.products?.filter((p) => p.source === 'dripclient').length ?? 0} Panels</span>
+                    {dripStatus.lastVariantCount ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{dripStatus.lastVariantCount} Day Plans</span>
+                      </>
+                    ) : null}
                     {dripStatus.lastBalanceCheckedAt && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -1450,32 +1464,36 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
 
             {!showDripKeyInput && (
               <div className="flex items-center gap-2 flex-wrap shrink-0">
-                <button
-                  type="button"
-                  disabled={isRefreshingDripBalance}
-                  onClick={() => {
-                    soundFX.playClick();
-                    void handleRefreshDripBalance(false);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDripBalance ? 'animate-spin' : ''}`} />
-                  <span>{isRefreshingDripBalance ? 'Checking...' : 'Refresh Balance'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isSyncingDrip}
-                  onClick={() => void handleSyncDripClient()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  <span>{isSyncingDrip ? 'Syncing...' : 'Sync Panels'}</span>
-                </button>
+                {dripStatus?.configured ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isRefreshingDripBalance}
+                      onClick={() => {
+                        soundFX.playClick();
+                        void handleRefreshDripBalance(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDripBalance ? 'animate-spin' : ''}`} />
+                      <span>{isRefreshingDripBalance ? 'Checking...' : 'Refresh Balance'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSyncingDrip}
+                      onClick={() => void handleSyncDripClient()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      <span>{isSyncingDrip ? 'Syncing...' : 'Sync Panels'}</span>
+                    </button>
+                  </>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => setShowDripKeyInput(true)}
                   className="px-3 py-2 rounded-xl bg-[#141f35] border border-[#263656] text-xs font-semibold text-slate-300 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Update Key
+                  {dripStatus?.configured ? 'Update Key' : 'Connect API Key'}
                 </button>
               </div>
             )}

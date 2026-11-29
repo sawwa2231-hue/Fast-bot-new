@@ -28,6 +28,7 @@ import {
 import type { BusinessPayEvent } from './businessPayService';
 import { extractPaymentReceiptWithAI, type ReceiptOcrData } from './receiptOcrService';
 import { adminStore } from './adminStore';
+import { AUTHORIZED_ADMIN_EMAILS, isAuthorizedAdminEmail } from './authService';
 import {
   renderGuildConfigCardPng,
   renderProcessingCardPng,
@@ -562,6 +563,29 @@ export function isMasterGloryAdminTenant(tenantId: string): boolean {
   try {
     const cust = adminStore.getCustomer(base);
     if (cust?.email && isMasterGloryAdminEmail(cust.email)) {
+      return true;
+    }
+  } catch {
+    // ignore lookup failure
+  }
+  return false;
+}
+
+export function isAuthorizedAdminTenant(tenantId: string): boolean {
+  if (isMasterGloryAdminTenant(tenantId)) {
+    return true;
+  }
+  const clean = sanitizeTenantId(tenantId);
+  const base = clean.replace(/__business$/, '');
+  for (const adminEmail of AUTHORIZED_ADMIN_EMAILS) {
+    const emailSlug = `user_${adminEmail.toLowerCase().replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    if (base === emailSlug) {
+      return true;
+    }
+  }
+  try {
+    const cust = adminStore.getCustomer(base);
+    if (cust?.email && isAuthorizedAdminEmail(cust.email)) {
       return true;
     }
   } catch {

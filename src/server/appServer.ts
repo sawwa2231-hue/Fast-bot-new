@@ -812,10 +812,34 @@ async function startServer() {
     return requireAuthenticatedUser(req, res, () => requireBusinessTier(req, res, next));
   });
 
-  app.get('/api/business-store', (req: Request, res: Response) => {
+  app.get('/api/business-store', async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
-      const data = getBusinessStore(tenantId);
+      const principal = (req as any).authPrincipal as AuthenticatedPrincipal | undefined;
+      const isAdminCaller = Boolean(
+        principal?.isAdmin || (principal?.email && isAuthorizedAdminEmail(principal.email))
+      );
+      let data = getBusinessStore(tenantId, { isAdmin: isAdminCaller });
+
+      if (isAdminCaller) {
+        const dripStatus = getDripClientStatus(tenantId, true);
+        const hasSyncedDrip = data.products.some(
+          (p) => p.source === 'dripclient' || p.id.startsWith('dc-prod-')
+        );
+        const lastSyncedMs = dripStatus.lastSyncedAt ? Date.parse(dripStatus.lastSyncedAt) : 0;
+        const isStale = !lastSyncedMs || Date.now() - lastSyncedMs > 5 * 60 * 1000;
+        const forceRefresh = req.query.refreshDrip === '1' || req.query.refreshDrip === 'true';
+
+        if (dripStatus.configured && (!hasSyncedDrip || isStale || forceRefresh)) {
+          try {
+            const syncResult = await syncDripClientProductsToStore(tenantId, { forceAdmin: true });
+            data = syncResult.store;
+          } catch {
+            // If DripClient remote API fails temporarily, still return cloned/cached store products
+          }
+        }
+      }
+
       res.json({ success: true, data });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to load business store' });
@@ -958,15 +982,15 @@ async function startServer() {
     }
   });
 
-  app.get('/api/business-store/dripclient/status', requireMasterGloryAdmin, async (req: Request, res: Response) => {
+  app.get('/api/business-store/dripclient/status', requireAuthorizedAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       if (req.query.live === '1' || req.query.live === 'true') {
         try {
-          const refreshed = await refreshLiveDripClientBalance(tenantId);
+          const refreshed = await refreshLiveDripClientBalance(tenantId, { forceAdmin: true });
           return res.json({ success: true, live: refreshed.live, status: refreshed.status });
         } catch (liveErr: any) {
-          const fallbackStatus = getDripClientStatus(tenantId);
+          const fallbackStatus = getDripClientStatus(tenantId, true);
           return res.json({
             success: true,
             live: false,
@@ -975,14 +999,14 @@ async function startServer() {
           });
         }
       }
-      const status = getDripClientStatus(tenantId);
+      const status = getDripClientStatus(tenantId, true);
       res.json({ success: true, live: false, status });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to read DripClient status' });
     }
   });
 
-  app.post('/api/business-store/dripclient/sync', requireMasterGloryAdmin, async (req: Request, res: Response) => {
+  app.post('/api/business-store/dripclient/sync', requireAuthorizedAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const rawKey = req.body?.apiKey;
@@ -990,8 +1014,8 @@ async function startServer() {
       if (apiKey && (apiKey.length < 16 || apiKey.length > 256 || /\s/.test(apiKey))) {
         return res.status(400).json({ success: false, message: 'Invalid DripClient API key format.' });
       }
-      const result = await syncDripClientProductsToStore(tenantId, { apiKey });
-      const status = getDripClientStatus(tenantId);
+      const result = await syncDripClientProductsToStore(tenantId, { apiKey, forceAdmin: true });
+      const status = getDripClientStatus(tenantId, true);
       res.json({
         success: true,
         data: result.store,
