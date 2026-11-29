@@ -347,7 +347,9 @@ export const SettingsView: React.FC = () => {
               <div>
                 <div className="text-xs font-semibold text-slate-200">Active Tier &amp; 30-Day Subscription</div>
                 <div className="text-[11px] text-slate-400 mt-0.5">
-                  {user.plan === 'mini'
+                  {isAdmin
+                    ? 'Admin Unlimited Access — PRO & BUSINESS permanently unlocked.'
+                    : user.plan === 'mini'
                     ? subscriptionSummary?.status === 'EXPIRED'
                       ? 'Your 30-day plan expired and locked back to MINI.'
                       : 'PRO & BUSINESS unlock for 30 days after purchase & approval.'

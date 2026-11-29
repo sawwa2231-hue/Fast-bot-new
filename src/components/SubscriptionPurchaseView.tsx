@@ -52,6 +52,8 @@ export const SubscriptionPurchaseView: React.FC<SubscriptionPurchaseViewProps> =
     markSubscriptionNotificationRead,
     refreshSubscription,
     addToast,
+    isAdmin,
+    changePlan,
   } = useApp();
 
   const checkoutFormRef = useRef<HTMLDivElement>(null);
@@ -361,7 +363,9 @@ export const SubscriptionPurchaseView: React.FC<SubscriptionPurchaseViewProps> =
             <div>
               <div className="text-[11px] text-slate-400">Subscription Validity</div>
               <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-white">
-                {currentPlan === 'mini'
+                {isAdmin
+                  ? 'Admin Unlimited'
+                  : currentPlan === 'mini'
                   ? 'Unlimited (Free)'
                   : `${daysRemaining} ${daysRemaining === 1 ? 'Day' : 'Days'} Left`}
               </div>
@@ -369,8 +373,44 @@ export const SubscriptionPurchaseView: React.FC<SubscriptionPurchaseViewProps> =
           </div>
         </div>
 
+        {/* Admin Unlimited Quick Switcher */}
+        {isAdmin && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5 text-emerald-200">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>Admin Unlimited Access:</strong> Both <strong>PRO</strong> and <strong>BUSINESS</strong> tiers are permanently unlocked on this account without payment or 30-day lock.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void changePlan('pro')}
+                className={`px-3.5 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap cursor-pointer ${
+                  currentPlan === 'pro'
+                    ? 'bg-[#00F0FF] text-slate-950'
+                    : 'bg-[#0E1830] text-cyan-300 border border-cyan-500/40 hover:bg-[#152445]'
+                }`}
+              >
+                {currentPlan === 'pro' ? 'PRO Active ✓' : 'Switch to PRO'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void changePlan('business')}
+                className={`px-3.5 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap cursor-pointer ${
+                  currentPlan === 'business'
+                    ? 'bg-[#D4AF37] text-slate-950'
+                    : 'bg-[#16130B] text-amber-300 border border-amber-500/40 hover:bg-[#221D10]'
+                }`}
+              >
+                {currentPlan === 'business' ? 'BUSINESS Active ✓' : 'Switch to BUSINESS'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Expiry or Renewal Reminder Warning */}
-        {subscriptionSummary?.renewalReminderMessage && (
+        {!isAdmin && subscriptionSummary?.renewalReminderMessage && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="flex items-start gap-2.5 text-amber-200">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
@@ -499,14 +539,24 @@ export const SubscriptionPurchaseView: React.FC<SubscriptionPurchaseViewProps> =
 
           <button
             type="button"
-            onClick={() => handleSelectPackage('pro')}
+            onClick={() => {
+              if (isAdmin) {
+                void changePlan('pro');
+              } else {
+                handleSelectPackage('pro');
+              }
+            }}
             className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              selectedPackage === 'pro'
+              selectedPackage === 'pro' || (isAdmin && currentPlan === 'pro')
                 ? 'bg-gradient-to-r from-[#00F0FF] to-[#A855F7] text-slate-950'
                 : 'bg-[#0E1830] hover:bg-[#152445] text-cyan-300 border border-cyan-500/40'
             }`}
           >
-            {currentPlan === 'pro'
+            {isAdmin
+              ? currentPlan === 'pro'
+                ? 'PRO Active (Admin Unlimited)'
+                : 'Activate PRO (Admin Unlocked)'
+              : currentPlan === 'pro'
               ? 'Renew PRO (LKR ' + prices.pro.toLocaleString() + ')'
               : selectedPackage === 'pro'
               ? 'Selected for Payment'
@@ -557,14 +607,24 @@ export const SubscriptionPurchaseView: React.FC<SubscriptionPurchaseViewProps> =
 
           <button
             type="button"
-            onClick={() => handleSelectPackage('business')}
+            onClick={() => {
+              if (isAdmin) {
+                void changePlan('business');
+              } else {
+                handleSelectPackage('business');
+              }
+            }}
             className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              selectedPackage === 'business'
+              selectedPackage === 'business' || (isAdmin && currentPlan === 'business')
                 ? 'bg-gradient-to-r from-[#D4AF37] to-[#FBBF24] text-[#050507]'
                 : 'bg-[#16130B] hover:bg-[#221D10] text-amber-300 border border-amber-500/40'
             }`}
           >
-            {currentPlan === 'business'
+            {isAdmin
+              ? currentPlan === 'business'
+                ? 'BUSINESS Active (Admin Unlimited)'
+                : 'Activate BUSINESS (Admin Unlocked)'
+              : currentPlan === 'business'
               ? 'Renew BUSINESS (LKR ' + prices.business.toLocaleString() + ')'
               : selectedPackage === 'business'
               ? 'Selected for Payment'

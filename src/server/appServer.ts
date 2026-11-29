@@ -698,6 +698,7 @@ async function startServer() {
   // Set Bot Plan — STRICTLY ENFORCED against server-side admin-approved subscription!
   app.post('/api/bot/plan', requireAuthenticatedUser, (req: Request, res: Response) => {
     try {
+      const principal = (req as any).authPrincipal as AuthenticatedPrincipal;
       const { plan } = req.body || {};
       if (plan !== 'mini' && plan !== 'pro' && plan !== 'business') {
         return res.status(400).json({ success: false, message: 'Invalid plan. Allowed: "mini", "pro", or "business".' });
@@ -714,9 +715,19 @@ async function startServer() {
         });
       }
 
+      let subscription: any = null;
+      if (principal?.isAdmin && (plan === 'pro' || plan === 'business')) {
+        subscription = subscriptionService.setAdminActivePlanPreference(
+          principal.uid,
+          principal.email,
+          principal.username,
+          plan
+        );
+      }
+
       const engine = getEngineForReq(req);
       const updatedState = engine.setPlan(plan);
-      res.json({ success: true, plan, data: updatedState });
+      res.json({ success: true, plan, data: updatedState, subscription });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to update plan' });
     }

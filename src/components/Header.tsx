@@ -121,7 +121,9 @@ export const Header: React.FC = () => {
           >
             <CreditCard className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <span>
-              {user.plan !== 'mini' && (subscriptionSummary?.daysRemaining ?? 0) > 0
+              {isAdmin
+                ? `${user.plan.toUpperCase()} · ADMIN`
+                : user.plan !== 'mini' && (subscriptionSummary?.daysRemaining ?? 0) > 0
                 ? `${user.plan.toUpperCase()} · ${subscriptionSummary?.daysRemaining}d`
                 : 'Subscriptions'}
             </span>

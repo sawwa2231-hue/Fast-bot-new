@@ -53,6 +53,8 @@ export const DashboardView: React.FC = () => {
     subscriptionSummary,
     billingConfig,
     navigateToSubscription,
+    isAdmin,
+    changePlan,
   } = useApp();
 
   const isOnline = serverBotState?.isOnline ?? false;
@@ -60,6 +62,8 @@ export const DashboardView: React.FC = () => {
   const isBusiness = currentPlan === 'business';
   const isPro = currentPlan === 'pro';
   const isProOrBusiness = isPro || isBusiness;
+  const isProUnlocked = isAdmin || isProOrBusiness;
+  const isBusinessUnlocked = isAdmin || isBusiness;
   const isMini = !isProOrBusiness;
   const daysRemaining = subscriptionSummary?.daysRemaining ?? 30;
   const proPriceLkr = billingConfig?.packagePricesLkr?.pro ?? 500;
@@ -81,7 +85,7 @@ export const DashboardView: React.FC = () => {
 
   const handleToggleAntiLink = () => {
     soundFX.playClick();
-    if (!isProOrBusiness) {
+    if (!isProUnlocked) {
       navigateToSubscription('pro');
       return;
     }
@@ -90,7 +94,7 @@ export const DashboardView: React.FC = () => {
 
   const handleToggleAntiSpam = () => {
     soundFX.playClick();
-    if (!isProOrBusiness) {
+    if (!isProUnlocked) {
       navigateToSubscription('pro');
       return;
     }
@@ -134,7 +138,13 @@ export const DashboardView: React.FC = () => {
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-400/50 text-cyan-300 text-[10px] font-mono font-bold uppercase tracking-wider shadow-[0_0_12px_rgba(0,240,255,0.25)]">
               <Crown className={`w-3 h-3 ${isBusiness ? 'text-amber-400' : 'text-cyan-400'}`} />
               <span>
-                {isBusiness
+                {isAdmin
+                  ? isBusiness
+                    ? 'BUSINESS FLEET · ADMIN UNLIMITED'
+                    : isPro
+                    ? 'PRO PLAN · ADMIN UNLIMITED'
+                    : 'MINI · ADMIN UNLOCKED'
+                  : isBusiness
                   ? `BUSINESS FLEET · ${daysRemaining}D LEFT`
                   : isPro
                   ? `PRO PLAN · ${daysRemaining}D LEFT`
@@ -183,7 +193,7 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* Expired Subscription Notice */}
-      {subscriptionSummary?.status === 'EXPIRED' && (
+      {!isAdmin && subscriptionSummary?.status === 'EXPIRED' && (
         <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="text-amber-200">
             <strong className="text-amber-300">Subscription Expired:</strong> Your account was downgraded to MINI (Free Forever). Renew PRO or BUSINESS via bank transfer to restore premium tools.
@@ -202,7 +212,7 @@ export const DashboardView: React.FC = () => {
       <div className="p-1 rounded-2xl bg-[#060C18] border border-[#101E34] grid grid-cols-3 gap-1">
         <button
           type="button"
-          onClick={() => navigateToSubscription('pro')}
+          onClick={() => (isAdmin ? void changePlan('mini') : navigateToSubscription('pro'))}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isMini
               ? 'bg-gradient-to-r from-[#00F0FF] to-[#00D2FF] text-slate-950 font-black shadow-[0_0_18px_rgba(0,240,255,0.4)]'
@@ -218,7 +228,11 @@ export const DashboardView: React.FC = () => {
           type="button"
           onClick={() => {
             soundFX.playClick();
-            navigateToSubscription('pro');
+            if (isProUnlocked) {
+              void changePlan('pro');
+            } else {
+              navigateToSubscription('pro');
+            }
           }}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isPro
@@ -226,14 +240,22 @@ export const DashboardView: React.FC = () => {
               : 'text-cyan-300 hover:text-white hover:bg-[#0c1626]'
           }`}
         >
-          {isProOrBusiness ? (
+          {isProUnlocked ? (
             <Zap className={`w-3.5 h-3.5 shrink-0 ${isPro ? 'text-slate-950' : 'text-cyan-400'}`} />
           ) : (
             <Lock className="w-3 h-3 text-cyan-400/80 shrink-0" />
           )}
           <span>PRO</span>
           <span className={`text-[10px] font-mono tabular-nums ${isPro ? 'text-slate-950/80' : 'text-cyan-300'}`}>
-            {isPro ? `${daysRemaining}d` : `LKR ${proPriceLkr.toLocaleString()}`}
+            {isAdmin
+              ? isPro
+                ? 'ACTIVE'
+                : 'UNLOCKED'
+              : isPro
+              ? `${daysRemaining}d`
+              : isBusiness
+              ? 'INCLUDED'
+              : `LKR ${proPriceLkr.toLocaleString()}`}
           </span>
         </button>
 
@@ -241,7 +263,11 @@ export const DashboardView: React.FC = () => {
           type="button"
           onClick={() => {
             soundFX.playClick();
-            navigateToSubscription('business');
+            if (isBusinessUnlocked) {
+              void changePlan('business');
+            } else {
+              navigateToSubscription('business');
+            }
           }}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isBusiness
@@ -249,15 +275,21 @@ export const DashboardView: React.FC = () => {
               : 'text-amber-300 hover:text-amber-200 hover:bg-[#16130b]'
           }`}
         >
-          {isBusiness ? (
-            <Crown className="w-3.5 h-3.5 text-slate-950 shrink-0" />
+          {isBusinessUnlocked ? (
+            <Crown className={`w-3.5 h-3.5 shrink-0 ${isBusiness ? 'text-slate-950' : 'text-amber-400'}`} />
           ) : (
             <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />
           )}
           <span className="hidden sm:inline">BUSINESS</span>
           <span className="sm:hidden">BIZ</span>
           <span className={`text-[10px] font-mono tabular-nums ${isBusiness ? 'text-slate-950/80' : 'text-amber-300'}`}>
-            {isBusiness ? `${daysRemaining}d` : `LKR ${bizPriceLkr.toLocaleString()}`}
+            {isAdmin
+              ? isBusiness
+                ? 'ACTIVE'
+                : 'UNLOCKED'
+              : isBusiness
+              ? `${daysRemaining}d`
+              : `LKR ${bizPriceLkr.toLocaleString()}`}
           </span>
         </button>
       </div>
@@ -726,12 +758,12 @@ export const DashboardView: React.FC = () => {
           <button
             onClick={handleToggleAntiLink}
             className={`p-3 rounded-xl border text-left transition-all relative ${
-              serverBotState?.config.antiLink && isProOrBusiness
+              serverBotState?.config.antiLink && isProUnlocked
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-white'
                 : 'bg-[#081220] border-[#162740] text-slate-300'
             }`}
           >
-            {!isProOrBusiness && (
+            {!isProUnlocked && (
               <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-purple-500/20 text-[9px] font-mono text-purple-300 inline-flex items-center gap-0.5">
                 <Lock className="w-2.5 h-2.5" />
                 <span>PRO</span>
@@ -739,8 +771,8 @@ export const DashboardView: React.FC = () => {
             )}
             <div className="text-[10px] text-slate-400">Anti-Link Defense</div>
             <div className="text-xs font-bold mt-0.5 flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.antiLink && isProOrBusiness ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-              <span>{!isProOrBusiness ? 'Locked (PRO)' : serverBotState?.config.antiLink ? 'Enabled' : 'Disabled'}</span>
+              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.antiLink && isProUnlocked ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+              <span>{!isProUnlocked ? 'Locked (PRO)' : serverBotState?.config.antiLink ? 'Enabled' : 'Disabled'}</span>
             </div>
           </button>
 
@@ -748,12 +780,12 @@ export const DashboardView: React.FC = () => {
           <button
             onClick={handleToggleAntiSpam}
             className={`p-3 rounded-xl border text-left transition-all relative ${
-              serverBotState?.config.antiSpam && isProOrBusiness
+              serverBotState?.config.antiSpam && isProUnlocked
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-white'
                 : 'bg-[#081220] border-[#162740] text-slate-300'
             }`}
           >
-            {!isProOrBusiness && (
+            {!isProUnlocked && (
               <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-purple-500/20 text-[9px] font-mono text-purple-300 inline-flex items-center gap-0.5">
                 <Lock className="w-2.5 h-2.5" />
                 <span>PRO</span>
@@ -761,8 +793,8 @@ export const DashboardView: React.FC = () => {
             )}
             <div className="text-[10px] text-slate-400">Anti-Spam Rate</div>
             <div className="text-xs font-bold mt-0.5 flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.antiSpam && isProOrBusiness ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-              <span>{!isProOrBusiness ? 'Locked (PRO)' : serverBotState?.config.antiSpam ? 'Enabled' : 'Disabled'}</span>
+              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.antiSpam && isProUnlocked ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+              <span>{!isProUnlocked ? 'Locked (PRO)' : serverBotState?.config.antiSpam ? 'Enabled' : 'Disabled'}</span>
             </div>
           </button>
 

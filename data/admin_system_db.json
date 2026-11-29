@@ -9,14 +9,15 @@
       "isSuspended": false,
       "botStatus": "online",
       "createdAt": "2026-09-17T23:16:47.029Z",
-      "lastActive": "2026-11-29T03:06:07.133Z",
+      "lastActive": "2026-11-29T03:47:13.499Z",
       "adminNote": "Master Administrator & Owner Account",
       "mediaUsed": 12,
       "aiUsed": 45,
       "planActivatedAt": "2026-11-28T15:05:54.007Z",
       "planExpiresAt": "2026-12-28T15:05:54.007Z",
       "aliases": [
-        "qaGOVkbVXmYMVHOgmLmLRMVfKzj2"
+        "qaGOVkbVXmYMVHOgmLmLRMVfKzj2",
+        "user_sawrikasuraj759_gmail_com"
       ]
     },
     "8rmJ90hl4YZlDTFJ5fFmLMPnhy13": {
@@ -123,29 +124,42 @@
       "mediaUsed": 0,
       "aiUsed": 0
     },
-    "verify_nonadmin_tmp": {
-      "id": "verify_nonadmin_tmp",
-      "email": "customer_verify_tmp@example.com",
-      "username": "VerifyCustomer",
-      "plan": "mini",
-      "coins": 5,
-      "isSuspended": false,
-      "botStatus": "none",
-      "createdAt": "2026-11-29T03:10:53.770Z",
-      "lastActive": "2026-11-29T03:11:23.454Z",
-      "mediaUsed": 0,
-      "aiUsed": 0
-    },
     "user_epavenav_gmail_com": {
       "id": "user_epavenav_gmail_com",
       "email": "epavenav@gmail.com",
-      "username": "EpaAdmin",
-      "plan": "mini",
+      "username": "Epavenav",
+      "plan": "business",
       "coins": 5,
       "isSuspended": false,
       "botStatus": "none",
       "createdAt": "2026-11-29T03:10:53.794Z",
-      "lastActive": "2026-11-29T03:11:23.475Z",
+      "lastActive": "2026-11-29T03:47:14.330Z",
+      "mediaUsed": 0,
+      "aiUsed": 0
+    },
+    "user_sawrikasuraj9_gmail_com": {
+      "id": "user_sawrikasuraj9_gmail_com",
+      "email": "sawrikasuraj9@gmail.com",
+      "username": "Admin Three",
+      "plan": "business",
+      "coins": 5,
+      "isSuspended": false,
+      "botStatus": "none",
+      "createdAt": "2026-11-29T03:33:58.409Z",
+      "lastActive": "2026-11-29T03:33:58.413Z",
+      "mediaUsed": 0,
+      "aiUsed": 0
+    },
+    "user_tmp_regular_verify_example_com": {
+      "id": "user_tmp_regular_verify_example_com",
+      "email": "tmp_regular_verify@example.com",
+      "username": "Regular User",
+      "plan": "mini",
+      "coins": 5,
+      "isSuspended": false,
+      "botStatus": "none",
+      "createdAt": "2026-11-29T03:33:58.905Z",
+      "lastActive": "2026-11-29T03:33:58.910Z",
       "mediaUsed": 0,
       "aiUsed": 0
     }

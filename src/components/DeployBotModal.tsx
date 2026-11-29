@@ -22,7 +22,8 @@ export const DeployBotModal: React.FC = () => {
     coins, 
     user, 
     deployBot,
-    setActiveTab
+    setActiveTab,
+    isAdmin,
   } = useApp();
 
   const [selectedTemplate, setSelectedTemplate] = useState<BotTemplate>(
@@ -200,6 +201,8 @@ export const DeployBotModal: React.FC = () => {
                   ? 'FREE (Business Plan)'
                   : user.plan === 'pro'
                   ? 'FREE (Pro Plan)'
+                  : isAdmin
+                  ? 'FREE (Admin)'
                   : `${selectedTemplate.costCoins} Coins`}
               </span>
             </div>

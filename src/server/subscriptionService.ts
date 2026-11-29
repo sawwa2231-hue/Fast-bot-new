@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { adminStore } from './adminStore';
-import { isAuthorizedAdminEmail } from './authService';
+import { AUTHORIZED_ADMIN_EMAILS, isAuthorizedAdminEmail } from './authService';
 import { getBotEngine, registerSubscriptionTierResolver } from './botEngine';
 
 export type SubscriptionPlanId = 'mini' | 'pro' | 'business';
@@ -171,7 +171,77 @@ class SubscriptionService {
     this.ensureDirs();
     this.db = this.loadDb();
     registerSubscriptionTierResolver((tenantId) => this.resolveTierForBotTenant(tenantId));
+    this.ensureAuthorizedAdminsUnlocked();
     this.runExpiryAndReminderSweep();
+  }
+
+  private ensureAdminUnlock(rec: UserSubscriptionRecord): boolean {
+    if (!rec.email || !isAuthorizedAdminEmail(rec.email)) {
+      return false;
+    }
+    let changed = false;
+    if (rec.plan === 'mini' || rec.status !== 'ACTIVE' || rec.downgradedAt || rec.expiresAt !== null) {
+      rec.plan = rec.plan === 'pro' ? 'pro' : 'business';
+      rec.status = 'ACTIVE';
+      rec.activatedAt = rec.activatedAt || new Date().toISOString();
+      rec.expiresAt = null;
+      rec.downgradedAt = null;
+      rec.remindedMilestones = [];
+      rec.updatedAt = new Date().toISOString();
+      changed = true;
+    }
+    try {
+      const cust = adminStore.getCustomer(rec.userId) || adminStore.getCustomer(rec.email);
+      if (cust && cust.plan !== rec.plan) {
+        cust.plan = rec.plan;
+        cust.planExpiresAt = undefined;
+        adminStore.saveDatabase(adminStore.db);
+      }
+    } catch {}
+    if (changed) {
+      this.syncBotTierForUser(rec.userId, rec.plan, rec.email);
+    }
+    return changed;
+  }
+
+  private ensureAuthorizedAdminsUnlocked() {
+    let dirty = false;
+    const nowIso = new Date().toISOString();
+    for (const adminEmail of AUTHORIZED_ADMIN_EMAILS) {
+      const cleanEmail = normalizeEmail(adminEmail);
+      const existing = this.findRecord(undefined, cleanEmail);
+      if (existing) {
+        if (this.ensureAdminUnlock(existing)) {
+          dirty = true;
+        }
+      } else {
+        const key = normalizeUserIdKey(undefined, cleanEmail);
+        this.db.subscriptions[key] = {
+          userId: key,
+          email: cleanEmail,
+          username: cleanEmail.split('@')[0],
+          plan: 'business',
+          status: 'ACTIVE',
+          activatedAt: nowIso,
+          expiresAt: null,
+          downgradedAt: null,
+          paymentReference: 'ADMIN_UNLOCKED',
+          paymentRequestId: null,
+          remindedMilestones: [],
+          updatedAt: nowIso,
+        };
+        this.ensureAdminUnlock(this.db.subscriptions[key]);
+        dirty = true;
+      }
+    }
+    for (const rec of Object.values(this.db.subscriptions)) {
+      if (this.ensureAdminUnlock(rec)) {
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      this.saveDb();
+    }
   }
 
   private ensureDirs() {
@@ -353,6 +423,7 @@ class SubscriptionService {
     const existing = this.findRecord(userId, email);
     const cleanEmail = normalizeEmail(email);
     const key = normalizeUserIdKey(userId, cleanEmail);
+    const isAdminEmail = Boolean(cleanEmail && isAuthorizedAdminEmail(cleanEmail));
     if (existing) {
       let changed = false;
       if (cleanEmail && existing.email !== cleanEmail) {
@@ -363,6 +434,9 @@ class SubscriptionService {
         existing.username = username.trim();
         changed = true;
       }
+      if (this.ensureAdminUnlock(existing)) {
+        changed = true;
+      }
       if (changed) {
         existing.updatedAt = new Date().toISOString();
         this.saveDb();
@@ -370,21 +444,25 @@ class SubscriptionService {
       return existing;
     }
 
+    const nowIso = new Date().toISOString();
     const record: UserSubscriptionRecord = {
       userId: key,
       email: cleanEmail,
       username: username?.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'Customer'),
-      plan: 'mini',
-      status: 'FREE',
-      activatedAt: null,
+      plan: isAdminEmail ? 'business' : 'mini',
+      status: isAdminEmail ? 'ACTIVE' : 'FREE',
+      activatedAt: isAdminEmail ? nowIso : null,
       expiresAt: null,
       downgradedAt: null,
-      paymentReference: null,
+      paymentReference: isAdminEmail ? 'ADMIN_UNLOCKED' : null,
       paymentRequestId: null,
       remindedMilestones: [],
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     };
     this.db.subscriptions[key] = record;
+    if (isAdminEmail) {
+      this.ensureAdminUnlock(record);
+    }
     this.saveDb();
     return record;
   }
@@ -426,13 +504,14 @@ class SubscriptionService {
     let dirty = false;
     const nowMs = Date.now();
     const isAdminRec = Boolean(rec.email && isAuthorizedAdminEmail(rec.email));
+    if (isAdminRec) {
+      return this.ensureAdminUnlock(rec);
+    }
 
     if (rec.plan !== 'mini') {
       const expMs = rec.expiresAt ? Date.parse(rec.expiresAt) : NaN;
       const missingOrExpired =
-        rec.status !== 'ACTIVE' ||
-        (!isAdminRec && (Number.isNaN(expMs) || expMs <= nowMs)) ||
-        (isAdminRec && !Number.isNaN(expMs) && expMs <= nowMs);
+        rec.status !== 'ACTIVE' || Number.isNaN(expMs) || expMs <= nowMs;
 
       if (missingOrExpired) {
         const oldPlan = rec.plan;
@@ -504,6 +583,26 @@ class SubscriptionService {
   }
 
   public formatSubscriptionSummary(rec: UserSubscriptionRecord) {
+    if (rec.email && isAuthorizedAdminEmail(rec.email)) {
+      const activePlan: SubscriptionPlanId = rec.plan === 'pro' ? 'pro' : 'business';
+      return {
+        userId: rec.userId,
+        email: rec.email,
+        username: rec.username,
+        plan: activePlan,
+        status: 'ACTIVE' as PackageStatus,
+        activatedAt: rec.activatedAt || rec.updatedAt,
+        expiresAt: null,
+        downgradedAt: null,
+        paymentReference: rec.paymentReference || 'ADMIN_UNLOCKED',
+        paymentRequestId: rec.paymentRequestId,
+        daysRemaining: 9999,
+        hoursRemaining: 9999 * 24,
+        isExpiringSoon: false,
+        renewalReminderMessage: null,
+      };
+    }
+
     const nowMs = Date.now();
     const expMs = rec.expiresAt ? Date.parse(rec.expiresAt) : NaN;
     const hasValidPaid =
@@ -604,12 +703,7 @@ class SubscriptionService {
   }
 
   public getEffectiveTier(userId: string, email?: string, isAdmin = false): SubscriptionPlanId {
-    if (isAdmin) {
-      const rec = this.findRecord(userId, email);
-      if (rec && rec.status === 'ACTIVE' && rec.plan !== 'mini') {
-        if (this.evaluateSingleRecord(rec)) this.saveDb();
-        return rec.plan;
-      }
+    if (isAdmin || (email && isAuthorizedAdminEmail(email))) {
       return 'business';
     }
     const rec = this.findRecord(userId, email);
@@ -618,6 +712,24 @@ class SubscriptionService {
       this.saveDb();
     }
     return this.formatSubscriptionSummary(rec).plan;
+  }
+
+  public setAdminActivePlanPreference(
+    userId: string,
+    email: string,
+    username: string | undefined,
+    plan: PaidPackageId
+  ) {
+    if (!isAuthorizedAdminEmail(email)) return null;
+    const rec = this.ensureRecord(userId, email, username);
+    rec.plan = plan;
+    rec.status = 'ACTIVE';
+    rec.expiresAt = null;
+    rec.downgradedAt = null;
+    rec.updatedAt = new Date().toISOString();
+    this.syncBotTierForUser(rec.userId, plan, rec.email);
+    this.saveDb();
+    return this.formatSubscriptionSummary(rec);
   }
 
   public markNotificationRead(userId: string, email: string, notifId: string) {
@@ -1109,6 +1221,9 @@ class SubscriptionService {
   public adminForceExpireOrDowngrade(userIdOrEmail: string, adminEmail: string) {
     const rec = this.findRecord(userIdOrEmail, userIdOrEmail);
     if (!rec) return null;
+    if (rec.email && isAuthorizedAdminEmail(rec.email)) {
+      return this.formatSubscriptionSummary(rec);
+    }
     rec.plan = 'mini';
     rec.status = 'EXPIRED';
     rec.expiresAt = new Date().toISOString();

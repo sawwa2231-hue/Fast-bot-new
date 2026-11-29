@@ -42,6 +42,7 @@ export interface BusinessStoreData {
   orderInstructions: string;
   categories: string[];
   products: BusinessProduct[];
+  deletedProductIds?: string[];
   updatedAt: string;
 }
 
@@ -395,10 +396,12 @@ export function getBusinessStore(
           : [...DEFAULT_CATEGORIES];
 
       const hasSyncedDrip = products.some((p) => p.source === 'dripclient' || p.id.startsWith('dc-prod-'));
+      const deletedSet = new Set(
+        Array.isArray(parsed.deletedProductIds) ? parsed.deletedProductIds.map((x: any) => String(x)) : []
+      );
       let upgradedFromMaster = false;
 
       if (
-        !hasSyncedDrip &&
         filePath !== masterTemplatePath &&
         isAdminTenant &&
         fs.existsSync(masterTemplatePath)
@@ -409,20 +412,40 @@ export function getBusinessStore(
             Array.isArray(tplParsed?.products) &&
             tplParsed.products.some((p: any) => p?.source === 'dripclient' || String(p?.id || '').startsWith('dc-prod-'))
           ) {
-            const dripProducts = tplParsed.products.filter(
+            const masterDripProducts: BusinessProduct[] = tplParsed.products.filter(
               (p: any) => p?.source === 'dripclient' || String(p?.id || '').startsWith('dc-prod-')
             );
-            const customNonPlaceholders = products.filter(
-              (p) =>
-                !DEFAULT_PLACEHOLDER_IDS.has(p.id) &&
-                p.source !== 'dripclient' &&
-                !p.id.startsWith('dc-prod-')
+            const existingIds = new Set(products.map((p) => p.id));
+            const existingExtIds = new Set(
+              products
+                .map((p) => p.externalProductId)
+                .filter((id): id is number => typeof id === 'number')
             );
-            products = normalizeProductsWithCommands([...dripProducts, ...customNonPlaceholders]);
-            if (Array.isArray(tplParsed?.categories) && tplParsed.categories.length > 0) {
-              categories = Array.from(new Set([...DEFAULT_CATEGORIES, ...categories, ...tplParsed.categories]));
+            const existingNames = new Set(
+              products.map((p) => String(p.name || '').trim().toLowerCase()).filter(Boolean)
+            );
+
+            const missingMasterDrip = masterDripProducts.filter((mp) => {
+              if (deletedSet.has(mp.id)) return false;
+              if (existingIds.has(mp.id)) return false;
+              if (typeof mp.externalProductId === 'number' && existingExtIds.has(mp.externalProductId)) {
+                return false;
+              }
+              const normName = String(mp.name || '').trim().toLowerCase();
+              if (normName && existingNames.has(normName)) return false;
+              return true;
+            });
+
+            if (missingMasterDrip.length > 0) {
+              const baseProducts = hasSyncedDrip
+                ? products
+                : products.filter((p) => !DEFAULT_PLACEHOLDER_IDS.has(p.id));
+              products = normalizeProductsWithCommands([...baseProducts, ...missingMasterDrip]);
+              if (Array.isArray(tplParsed?.categories) && tplParsed.categories.length > 0) {
+                categories = Array.from(new Set([...DEFAULT_CATEGORIES, ...categories, ...tplParsed.categories]));
+              }
+              upgradedFromMaster = true;
             }
-            upgradedFromMaster = true;
           }
         } catch {
           // keep existing parsed data
@@ -442,6 +465,7 @@ export function getBusinessStore(
           'මිලදී ගැනීම සඳහා අපගේ Owner සම්බන්ධ කරගන්න හෝ Payment Slip එක මෙහි එවන්න.',
         categories,
         products,
+        ...(deletedSet.size > 0 ? { deletedProductIds: Array.from(deletedSet) } : {}),
         updatedAt: parsed.updatedAt || new Date().toISOString(),
       };
       if (upgradedFromMaster) {
@@ -606,6 +630,9 @@ export function updateBusinessProduct(
 export function deleteBusinessProduct(userId: string, productId: string): BusinessStoreData {
   const store = getBusinessStore(userId);
   store.products = store.products.filter((p) => p.id !== productId);
+  const deleted = new Set(Array.isArray(store.deletedProductIds) ? store.deletedProductIds : []);
+  deleted.add(productId);
+  store.deletedProductIds = Array.from(deleted);
   return saveBusinessStore(userId, store);
 }
 

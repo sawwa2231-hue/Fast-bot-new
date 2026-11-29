@@ -40,6 +40,8 @@ export const ProDashboardView: React.FC = () => {
     updateBotConfig,
     setOpenEditBotModal,
     navigateToSubscription,
+    isAdmin,
+    changePlan,
   } = useApp();
 
   const isOnline = serverBotState?.isOnline ?? false;
@@ -69,8 +71,8 @@ export const ProDashboardView: React.FC = () => {
             <Crown className="w-4 h-4 text-[#00F0FF]" />
             <span className="font-bold">PRO ACTIVE</span>
             <span aria-hidden="true">·</span>
-            <span>{daysRemaining} DAYS LEFT</span>
-            {subscriptionSummary?.expiresAt && (
+            <span>{isAdmin ? 'ADMIN UNLIMITED' : `${daysRemaining} DAYS LEFT`}</span>
+            {!isAdmin && subscriptionSummary?.expiresAt && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="text-slate-400">
@@ -97,22 +99,26 @@ export const ProDashboardView: React.FC = () => {
             }}
             className="px-4 py-2 rounded-xl border border-[#00F0FF]/40 bg-[#080F24] hover:bg-[#0D1A3A] text-cyan-300 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Manage / Renew PRO
+            {isAdmin ? 'Plans & Billing' : 'Manage / Renew PRO'}
           </button>
           <button
             type="button"
             onClick={() => {
               soundFX.playClick();
-              navigateToSubscription('business');
+              if (isAdmin) {
+                void changePlan('business');
+              } else {
+                navigateToSubscription('business');
+              }
             }}
             className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#00F0FF] to-[#A855F7] text-slate-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Upgrade to BUSINESS · LKR {bizPriceLkr.toLocaleString()}
+            {isAdmin ? 'Switch to BUSINESS (Unlocked)' : `Upgrade to BUSINESS · LKR ${bizPriceLkr.toLocaleString()}`}
           </button>
         </div>
       </div>
 
-      {subscriptionSummary?.isExpiringSoon && subscriptionSummary?.renewalReminderMessage && (
+      {!isAdmin && subscriptionSummary?.isExpiringSoon && subscriptionSummary?.renewalReminderMessage && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 text-amber-200">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />

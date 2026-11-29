@@ -323,6 +323,24 @@ export function getDripClientStatus(tenantId: string, forceAdmin = false) {
     };
   }
   const { apiKey, source, vault } = resolveDripClientApiKey(tenantId, { forceAdmin });
+  let storeProductCount = vault.lastProductCount ?? null;
+  let storeVariantCount = vault.lastVariantCount ?? null;
+  try {
+    const store = getBusinessStore(tenantId, { isAdmin: true });
+    const dripProducts = store.products.filter(
+      (p) => p.source === 'dripclient' || p.id.startsWith('dc-prod-')
+    );
+    if (dripProducts.length > 0) {
+      storeProductCount = Math.max(storeProductCount ?? 0, dripProducts.length);
+      const pkgCount = dripProducts.reduce(
+        (sum, p) => sum + (Array.isArray(p.packages) ? p.packages.length : 0),
+        0
+      );
+      storeVariantCount = Math.max(storeVariantCount ?? 0, pkgCount);
+    }
+  } catch {
+    // fallback to cached vault metrics
+  }
   return {
     dripAdminAuthorized: true,
     configured: Boolean(apiKey),
@@ -334,8 +352,8 @@ export function getDripClientStatus(tenantId: string, forceAdmin = false) {
     lastAccountName: vault.lastAccountName || null,
     lastBalance: vault.lastBalance || null,
     lastCurrency: vault.lastCurrency || 'USD',
-    lastProductCount: vault.lastProductCount ?? null,
-    lastVariantCount: vault.lastVariantCount ?? null,
+    lastProductCount: storeProductCount,
+    lastVariantCount: storeVariantCount,
   };
 }
 
@@ -667,16 +685,13 @@ export function buildProductsFromDripClientVariants(
     });
   }
 
-  // Keep any user-created custom panels that aren't stale default placeholders or previously synced DripClient items
-  const customNonSynced = existingProducts.filter(
-    (p) =>
-      !matchedExistingIds.has(p.id) &&
-      p.source !== 'dripclient' &&
-      !DEFAULT_PLACEHOLDER_IDS.has(p.id) &&
-      !p.id.startsWith('dc-prod-')
+  // Preserve all existing synced DripClient panels and user-created custom panels
+  // (only drop legacy placeholder items when live DripClient products are present)
+  const preservedExisting = existingProducts.filter(
+    (p) => !matchedExistingIds.has(p.id) && !DEFAULT_PLACEHOLDER_IDS.has(p.id)
   );
 
-  return normalizeProductsWithCommands([...syncedProducts, ...customNonSynced]);
+  return normalizeProductsWithCommands([...syncedProducts, ...preservedExisting]);
 }
 
 export async function syncDripClientProductsToStore(
@@ -725,6 +740,11 @@ export async function syncDripClientProductsToStore(
   });
 
   const syncedAt = new Date().toISOString();
+  const totalStoreVariants = nextProducts.reduce(
+    (sum, p) => sum + (Array.isArray(p.packages) ? p.packages.length : 0),
+    0
+  );
+  const resolvedVariantCount = Math.max(variants.length, totalStoreVariants);
   const existingVault = readVault(tenantId);
   const vault: DripClientVaultData = {
     ...resolvedVault,
@@ -735,7 +755,7 @@ export async function syncDripClientProductsToStore(
     lastSyncedAt: syncedAt,
     lastBalanceCheckedAt: syncedAt,
     lastProductCount: nextProducts.length,
-    lastVariantCount: variants.length,
+    lastVariantCount: resolvedVariantCount,
     ...(accountInfo
       ? {
           lastAccountEmail: accountInfo.email,
@@ -751,7 +771,7 @@ export async function syncDripClientProductsToStore(
   return {
     store: updatedStore,
     totalProducts: nextProducts.length,
-    totalVariants: variants.length,
+    totalVariants: resolvedVariantCount,
     inStockProducts,
     outOfStockProducts: nextProducts.length - inStockProducts,
     account: accountInfo,

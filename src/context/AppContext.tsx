@@ -185,6 +185,17 @@ const PROMO_CODES: Record<string, number> = {
   'FREEBOT': 10,
 };
 
+const AUTHORIZED_ADMIN_EMAILS = [
+  'sawrikasuraj9@gmail.com',
+  'sawrikasuraj759@gmail.com',
+  'epavenav@gmail.com',
+];
+
+function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return AUTHORIZED_ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
@@ -246,6 +257,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pairingSession, setPairingSession] = useState<PairingSession | null>(null);
   const wasOnlineRef = useRef<boolean>(false);
   const lastServerPlanRef = useRef<'mini' | 'pro' | 'business'>('mini');
+  const currentUserEmailRef = useRef<string>('');
 
   // Cooldown timer - 24 hours (86400 seconds)
   const [cooldownSeconds, setCooldownSeconds] = useState<number>(() => {
@@ -351,11 +363,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyServerSubscriptionToUser = useCallback((sub: SubscriptionSummary | null | undefined) => {
     if (!sub) return;
     setSubscriptionSummary(sub);
-    const serverPlan: 'mini' | 'pro' | 'business' =
+    const adminAccount = isAdminEmail(sub.email || currentUserEmailRef.current);
+    const rawPlan: 'mini' | 'pro' | 'business' =
       sub.plan === 'business' ? 'business' : sub.plan === 'pro' ? 'pro' : 'mini';
+    const serverPlan: 'mini' | 'pro' | 'business' =
+      adminAccount && rawPlan === 'mini' ? 'business' : rawPlan;
+
     const prevPlan = lastServerPlanRef.current;
     lastServerPlanRef.current = serverPlan;
-    if (prevPlan !== 'mini' && serverPlan === 'mini' && sub.status === 'EXPIRED') {
+    if (!adminAccount && prevPlan !== 'mini' && serverPlan === 'mini' && sub.status === 'EXPIRED') {
       addToast('Your 30-day plan expired and features are now locked to MINI.', 'error');
     }
     const slots = serverPlan === 'business' ? 25 : serverPlan === 'pro' ? 5 : 1;
@@ -363,7 +379,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...prev,
       plan: serverPlan,
       botSlotsTotal: slots,
-      ownedPlans: serverPlan === 'mini' ? ['mini'] : ['mini', serverPlan],
+      ownedPlans: adminAccount
+        ? ['mini', 'pro', 'business']
+        : serverPlan === 'mini'
+        ? ['mini']
+        : ['mini', serverPlan],
     }));
   }, [addToast]);
 
@@ -597,6 +617,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const email = fbUser.email || '';
         const name = fbUser.displayName || email.split('@')[0] || 'User';
         const isGoogle = fbUser.providerData.some((p) => p.providerId === 'google.com');
+        const adminAccount = isAdminEmail(email);
+        currentUserEmailRef.current = email;
 
         let idToken: string | undefined;
         try {
@@ -608,10 +630,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           email,
           isVerified: fbUser.emailVerified || isGoogle,
           signInMethod: isGoogle ? 'GOOGLE' : 'EMAIL',
-          plan: 'mini',
-          ownedPlans: ['mini'],
+          plan: adminAccount ? 'business' : 'mini',
+          ownedPlans: adminAccount ? ['mini', 'pro', 'business'] : ['mini'],
           botSlotsUsed: 0,
-          botSlotsTotal: 1,
+          botSlotsTotal: adminAccount ? 25 : 1,
           avatarLetter: name.charAt(0).toUpperCase(),
           emailNotifications: true,
           productUpdates: false,
@@ -648,7 +670,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 uid: fbUser.uid,
                 username: name,
                 email: email.toLowerCase(),
-                plan: 'mini',
+                plan: adminAccount ? 'business' : 'mini',
                 coins: 5,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
@@ -664,6 +686,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           localStorage.removeItem('yashi_cached_session');
         } catch {}
+        currentUserEmailRef.current = '';
         setAuthToken(null);
         setCurrentFirebaseUser(null);
         setIsAuthenticated(false);
@@ -1483,9 +1506,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    // Paid tiers require an active server-verified subscription
+    // Paid tiers require an active server-verified subscription (admins are always unlocked)
     const hasServerEntitlement =
-      serverActivePlan === 'business' || (serverActivePlan === 'pro' && targetPlan === 'pro');
+      isAdmin ||
+      serverActivePlan === 'business' ||
+      (serverActivePlan === 'pro' && targetPlan === 'pro');
     if (!hasServerEntitlement) {
       addToast(
         `${targetPlan.toUpperCase()} requires an active monthly subscription via manual bank transfer & admin approval.`,
@@ -1505,11 +1530,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await res.json();
       if (data.success) {
-        setUser((prev) => ({
-          ...prev,
-          plan: targetPlan,
-          botSlotsTotal: slots,
-        }));
+        if (data.subscription) {
+          applyServerSubscriptionToUser(data.subscription);
+        } else {
+          setUser((prev) => ({
+            ...prev,
+            plan: targetPlan,
+            botSlotsTotal: slots,
+            ownedPlans: isAdmin ? ['mini', 'pro', 'business'] : prev.ownedPlans,
+          }));
+        }
         addToast(`Activated ${targetPlan.toUpperCase()} tier.`, 'success');
         await refreshBotStatus();
       } else {
@@ -1522,10 +1552,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const purchasePlan = async (targetPlan: 'mini' | 'pro' | 'business'): Promise<{ success: boolean; message: string; needCoins?: boolean }> => {
-    if (targetPlan === 'mini') {
-      await changePlan('mini');
+    if (targetPlan === 'mini' || isAdmin) {
+      await changePlan(targetPlan);
       setPlanToPurchase(null);
-      return { success: true, message: 'Activated MINI Plan' };
+      return { success: true, message: `Activated ${targetPlan.toUpperCase()} Plan` };
     }
     setPlanToPurchase(null);
     navigateToSubscription(targetPlan);
@@ -1592,14 +1622,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // --- ADMIN AND MANUAL PURCHASE REQUESTS ---
-  const ADMIN_EMAILS = [
-    'sawrikasuraj9@gmail.com',
-    'sawrikasuraj759@gmail.com',
-    'epavenav@gmail.com'
-  ];
-  const isAdmin = Boolean(
-    user.email && ADMIN_EMAILS.map(e => e.toLowerCase()).includes(user.email.trim().toLowerCase())
-  );
+  const isAdmin = isAdminEmail(user.email);
 
   const [adminWhatsappNumber, setAdminWhatsappNumber] = useState<string>('0740712934');
   const [userPurchaseRequests, setUserPurchaseRequests] = useState<PurchaseRequest[]>([]);

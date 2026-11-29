@@ -25,11 +25,16 @@ export const TemplatesView: React.FC = () => {
     billingConfig,
     subscriptionSummary,
     navigateToSubscription,
+    isAdmin,
+    changePlan,
   } = useApp();
+
+  const isProUnlocked = isAdmin || user.plan === 'pro' || user.plan === 'business';
+  const isBusinessUnlocked = isAdmin || user.plan === 'business';
 
   const handleDeploy = (tpl: BotTemplate) => {
     soundFX.playClick();
-    if ((tpl.id === 'tpl-yashi-halls-pro' || tpl.costCoins > 0) && user.plan === 'mini') {
+    if ((tpl.id === 'tpl-yashi-halls-pro' || tpl.costCoins > 0) && !isProUnlocked) {
       navigateToSubscription('pro');
       return;
     }
@@ -45,8 +50,6 @@ export const TemplatesView: React.FC = () => {
   const proPriceLkr = billingConfig?.packagePricesLkr?.pro ?? 500;
   const bizPriceLkr = billingConfig?.packagePricesLkr?.business ?? 1000;
   const daysRemaining = subscriptionSummary?.daysRemaining ?? 30;
-  const isProUnlocked = user.plan === 'pro' || user.plan === 'business';
-  const isBusinessUnlocked = user.plan === 'business';
 
   const miniTemplate = BOT_TEMPLATES[0];
   const proTemplate = BOT_TEMPLATES[1] || BOT_TEMPLATES[0];
@@ -81,7 +84,9 @@ export const TemplatesView: React.FC = () => {
               <Clock className="w-3.5 h-3.5 text-cyan-400" />
               <span className="text-white font-bold uppercase">{user.plan}</span>
               <span className="text-slate-400">
-                {user.plan === 'mini'
+                {isAdmin
+                  ? '· Admin Unlimited'
+                  : user.plan === 'mini'
                   ? subscriptionSummary?.status === 'EXPIRED'
                     ? '· Expired (Locked)'
                     : '· Free Tier'
@@ -149,7 +154,13 @@ export const TemplatesView: React.FC = () => {
               : 'border-cyan-500/40 bg-gradient-to-b from-[#081524] to-[#060C18]'
           }`}>
             <span className="absolute -top-2.5 right-4 px-2 py-0.5 rounded-full bg-cyan-500 text-slate-950 font-black text-[9px] uppercase tracking-wider shadow">
-              {user.plan === 'pro' ? `ACTIVE · ${daysRemaining}D` : '30 DAYS ACCESS'}
+              {isAdmin
+                ? user.plan === 'pro'
+                  ? 'ACTIVE · ADMIN'
+                  : 'UNLOCKED · ADMIN'
+                : user.plan === 'pro'
+                ? `ACTIVE · ${daysRemaining}D`
+                : '30 DAYS ACCESS'}
             </span>
 
             <div className="space-y-3">
@@ -187,7 +198,11 @@ export const TemplatesView: React.FC = () => {
               type="button"
               onClick={() => {
                 soundFX.playClick();
-                navigateToSubscription('pro');
+                if (isProUnlocked) {
+                  void changePlan('pro');
+                } else {
+                  navigateToSubscription('pro');
+                }
               }}
               className={`w-full py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 user.plan === 'pro'
@@ -197,7 +212,11 @@ export const TemplatesView: React.FC = () => {
             >
               {!isProUnlocked && <Lock className="w-3.5 h-3.5" />}
               <span>
-                {user.plan === 'pro'
+                {isAdmin
+                  ? user.plan === 'pro'
+                    ? 'ACTIVE (ADMIN UNLIMITED)'
+                    : 'SWITCH TO PRO ✓'
+                  : user.plan === 'pro'
                   ? `UNLOCKED (${daysRemaining}D LEFT)`
                   : isBusinessUnlocked
                   ? 'INCLUDED IN BUSINESS ✓'
@@ -213,7 +232,13 @@ export const TemplatesView: React.FC = () => {
               : 'border-amber-500/40 bg-gradient-to-b from-[#181108] to-[#060C18]'
           }`}>
             <span className="absolute -top-2.5 right-4 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-[9px] uppercase tracking-wider shadow">
-              {isBusinessUnlocked ? `ACTIVE · ${daysRemaining}D` : '30 DAYS ENTERPRISE'}
+              {isAdmin
+                ? user.plan === 'business'
+                  ? 'ACTIVE · ADMIN'
+                  : 'UNLOCKED · ADMIN'
+                : isBusinessUnlocked
+                ? `ACTIVE · ${daysRemaining}D`
+                : '30 DAYS ENTERPRISE'}
             </span>
 
             <div className="space-y-3">
@@ -251,7 +276,11 @@ export const TemplatesView: React.FC = () => {
               type="button"
               onClick={() => {
                 soundFX.playClick();
-                navigateToSubscription('business');
+                if (isBusinessUnlocked) {
+                  void changePlan('business');
+                } else {
+                  navigateToSubscription('business');
+                }
               }}
               className={`w-full py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 user.plan === 'business'
@@ -261,7 +290,11 @@ export const TemplatesView: React.FC = () => {
             >
               {!isBusinessUnlocked && <Lock className="w-3.5 h-3.5" />}
               <span>
-                {user.plan === 'business'
+                {isAdmin
+                  ? user.plan === 'business'
+                    ? 'ACTIVE (ADMIN UNLIMITED)'
+                    : 'SWITCH TO BUSINESS ✓'
+                  : user.plan === 'business'
                   ? `UNLOCKED (${daysRemaining}D LEFT)`
                   : `BUY BUSINESS (LKR ${bizPriceLkr.toLocaleString()})`}
               </span>

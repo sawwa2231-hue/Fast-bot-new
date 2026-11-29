@@ -54,6 +54,7 @@ export const BusinessDashboardView: React.FC = () => {
     navigateToSubscription,
     logout,
     addToast,
+    changePlan,
   } = useApp();
 
   const [navSection, setNavSection] = useState<BusinessNavSection>('overview');
@@ -287,7 +288,7 @@ export const BusinessDashboardView: React.FC = () => {
             YASHI HALLS
           </h2>
           <div className="text-xs text-slate-400 mt-1 font-mono tabular-nums">
-            BUSINESS · {daysRemaining > 0 ? `${daysRemaining}d left` : 'Active'}
+            {isAdmin ? 'BUSINESS · ADMIN UNLIMITED' : `BUSINESS · ${daysRemaining > 0 ? `${daysRemaining}d left` : 'Active'}`}
           </div>
         </div>
 
@@ -340,14 +341,24 @@ export const BusinessDashboardView: React.FC = () => {
         </button>
 
         {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('admin')}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-amber-300 hover:bg-amber-500/10 transition-colors text-left font-semibold cursor-pointer"
-          >
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>Admin Console</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => void changePlan('pro')}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-cyan-300 hover:bg-cyan-500/10 transition-colors text-left font-semibold cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>Switch to PRO Workspace</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('admin')}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-amber-300 hover:bg-amber-500/10 transition-colors text-left font-semibold cursor-pointer"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>Admin Console</span>
+            </button>
+          </>
         )}
 
         <button
@@ -430,7 +441,7 @@ export const BusinessDashboardView: React.FC = () => {
               onClick={() => setNavSection('subscription')}
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#FBBF24] text-[#050507] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {daysRemaining > 0 ? `${daysRemaining} Days Left` : 'Manage Plan'}
+              {isAdmin ? 'Admin Unlimited' : daysRemaining > 0 ? `${daysRemaining} Days Left` : 'Manage Plan'}
             </button>
           </div>
         </header>
@@ -457,7 +468,7 @@ export const BusinessDashboardView: React.FC = () => {
         <div className="p-4 sm:p-7 flex-1">
           {navSection === 'overview' && (
             <div className="max-w-6xl mx-auto space-y-6">
-              {subscriptionSummary?.isExpiringSoon && subscriptionSummary?.renewalReminderMessage && (
+              {!isAdmin && subscriptionSummary?.isExpiringSoon && subscriptionSummary?.renewalReminderMessage && (
                 <div className="rounded-2xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2 text-amber-200">
                     <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
@@ -590,10 +601,12 @@ export const BusinessDashboardView: React.FC = () => {
                     <Crown className="w-4 h-4 text-[#D4AF37]" />
                   </div>
                   <div className="text-2xl font-bold font-mono tabular-nums text-[#F6E3B4]">
-                    {daysRemaining > 0 ? `${daysRemaining} Days` : 'Active'}
+                    {isAdmin ? 'Unlimited' : daysRemaining > 0 ? `${daysRemaining} Days` : 'Active'}
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    {subscriptionSummary?.expiresAt
+                    {isAdmin
+                      ? 'Admin Permanent Access'
+                      : subscriptionSummary?.expiresAt
                       ? `Until ${new Date(subscriptionSummary.expiresAt).toLocaleDateString()}`
                       : 'Enterprise Tier'}
                   </div>
