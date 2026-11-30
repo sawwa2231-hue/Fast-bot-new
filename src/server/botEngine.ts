@@ -32,8 +32,6 @@ import {
   generateConnectedWelcomeHtmlApp,
   generateCategorySubmenuHtml,
   generateDownloadMenuHtml,
-  generateGroupWelcomeHtmlApp,
-  generateGroupGoodbyeHtmlApp,
   generateBusinessCatalogHtmlApp,
   calculateBusinessCatalogHtmlHeight,
   getEmbeddedBankBannerDataUri,
@@ -203,7 +201,7 @@ class BotEngine {
         plan: "mini",
         antiLink: false,
         antiSpam: false,
-        welcomeMessage: true,
+        welcomeMessage: false,
         welcomeTemplate: "Welcome @user to @group! Enjoy your stay.",
         callDetectorEnabled: true,
         voiceAutoReplyEnabled: true,
@@ -964,96 +962,7 @@ class BotEngine {
         }
       });
 
-      this.sock.ev.on("group-participants.update", async (update: any) => {
-        try {
-          const { id: groupJid, participants, action } = update;
-          if (!groupJid || !Array.isArray(participants) || participants.length === 0) return;
-
-          let groupName = "WhatsApp Group";
-          let memberCount = 0;
-          try {
-            if (this.sock && typeof this.sock.groupMetadata === "function") {
-              const meta = await this.sock.groupMetadata(groupJid);
-              if (meta?.subject) groupName = meta.subject;
-              if (meta?.participants) memberCount = meta.participants.length;
-            }
-          } catch (mErr) {}
-
-          const p = this.state.config.prefix || ".";
-          const botName = this.state.config.botName || "YASHI HALLS";
-
-          if (action === "add" && this.state.config.welcomeMessage) {
-            for (const part of participants) {
-              const participantId = typeof part === "string" ? part : part?.id || "";
-              if (!participantId) continue;
-              const userPhone = participantId.split("@")[0];
-
-              const welcomeMarkup = generateGroupWelcomeHtmlApp({
-                userPhone,
-                groupName,
-                botName,
-                prefix: p,
-                memberCount: memberCount || undefined,
-              });
-
-              let delivered = false;
-              if (this.sock) {
-                try {
-                  const res = await sendHtmlApp(this.sock, groupJid, welcomeMarkup, {
-                    title: `🎉 WELCOME TO ${groupName.toUpperCase()} 👋`,
-                    height: 520,
-                    bypassDownload: true,
-                  });
-                  if (res.success) {
-                    delivered = true;
-                    this.addLog("SUCCESS", `🎉 [GROUP WELCOME CARD] Sent animated card for +${userPhone} in group ${groupName}`);
-                  }
-                } catch (cardErr) {}
-              }
-
-              if (!delivered && this.sock) {
-                const welcomeMsg = `🎉 *WELCOME TO THE GROUP!* 👋\n\nHello @${userPhone}! We're thrilled to have you here in *${groupName}*.\n📌 Please check the group description and follow the rules.\n\n_Powered by ${botName} 24/7 Engine_`;
-                await this.sock.sendMessage(groupJid, { text: welcomeMsg, mentions: [participantId] });
-              }
-            }
-          } else if (action === "remove" || action === "leave") {
-            for (const part of participants) {
-              const participantId = typeof part === "string" ? part : part?.id || "";
-              if (!participantId) continue;
-              const userPhone = participantId.split("@")[0];
-
-              const goodbyeMarkup = generateGroupGoodbyeHtmlApp({
-                userPhone,
-                groupName,
-                botName,
-                prefix: p,
-              });
-
-              let delivered = false;
-              if (this.sock) {
-                try {
-                  const res = await sendHtmlApp(this.sock, groupJid, goodbyeMarkup, {
-                    title: `👋 GOODBYE FROM ${groupName.toUpperCase()} 💔`,
-                    height: 480,
-                    bypassDownload: true,
-                  });
-                  if (res.success) {
-                    delivered = true;
-                    this.addLog("INFO", `👋 [GROUP GOODBYE CARD] Sent animated card for +${userPhone} in group ${groupName}`);
-                  }
-                } catch (cardErr) {}
-              }
-
-              if (!delivered && this.sock) {
-                const goodbyeMsg = `👋 *GOODBYE!* 💔\n\nMember @${userPhone} left *${groupName}*.\nWe wish you all the best for your journey ahead!\n\n_Powered by ${botName} 24/7 Engine_`;
-                await this.sock.sendMessage(groupJid, { text: goodbyeMsg, mentions: [participantId] });
-              }
-            }
-          }
-        } catch (err: any) {
-          this.addLog("WARN", `Group automation error: ${err?.message}`);
-        }
-      });
+      // Group auto-welcome & auto-goodbye messages are disabled/removed.
 
       this.sock.ev.on("call", async (calls: any) => {
         if (!this.state.config.callDetectorEnabled) return;
@@ -7841,7 +7750,7 @@ async cmdSetBotLogo(jid,msg,isOwner,args){if(!isOwner){await this.reply(jid,msg,
 Example: *${this.state.config.prefix}botlogo https://i.ibb.co/...*`);return}this.updateConfig({botLogoUrl:cleanUrl});await this.syncProfilePictureWithLogo(cleanUrl);await this.reply(jid,msg,`\u2705 *Bot Logo Updated & Synced to WhatsApp DP!*
 Logo: ${cleanUrl}`)}async cmdSetPrefix(jid,msg,isOwner,args){if(!isOwner){await this.reply(jid,msg,"\u{1F512} This command is only for the bot owner.");return}const cleanPrefix=args?.trim();if(!cleanPrefix||cleanPrefix.length>2){await this.reply(jid,msg,`\u26A1 Current Prefix: *${this.state.config.prefix}*
 To change: *${this.state.config.prefix}prefix <symbol>* (e.g. !, #, .)`);return}this.updateConfig({prefix:cleanPrefix});await this.reply(jid,msg,`\u2705 *Command Prefix Updated!*
-New Prefix: *${cleanPrefix}* (Example: *${cleanPrefix}menu*)`)}async cmdProHideTag(jid,msg,isGroup,customMessage){if(!isGroup||!this.sock)return;try{const metadata=await this.sock.groupMetadata(jid);const participants=metadata.participants.map(p=>p.id);await this.sock.sendMessage(jid,{text:customMessage||"\u{1F4E2} *Announcement from Admin*",mentions:participants},{quoted:msg})}catch(err){await this.reply(jid,msg,`\u274C Failed: ${err?.message}`)}}async cmdProMute(jid,msg,isGroup,mute){if(!isGroup||!this.sock)return;try{await this.sock.groupSettingUpdate(jid,mute?"announcement":"not_announcement");await this.reply(jid,msg,`\u{1F512} Group chat ${mute?"MUTED (Only admins can send messages)":"UNMUTED (All members can send messages)"}.`)}catch(err){await this.reply(jid,msg,`\u274C Setting update failed: ${err?.message||"Ensure bot is Admin"}`)}}async cmdProWelcome(jid,msg,isOwner,state){if(!isOwner)return;const enable=state.toLowerCase()==="on"||state.toLowerCase()==="true";this.state.config.welcomeMessage=enable;await this.reply(jid,msg,`\u{1F389} Automated Welcome Greetings: ${enable?"\u{1F7E2} ENABLED":"\u{1F534} DISABLED"}`)}async cmdProBroadcast(jid,msg,isOwner,text){if(!isOwner){await this.reply(jid,msg,"\u274C Only bot owner can broadcast messages.");return}if(!text){await this.reply(jid,msg,`\u{1F4E2} Please specify broadcast message.
+New Prefix: *${cleanPrefix}* (Example: *${cleanPrefix}menu*)`)}async cmdProHideTag(jid,msg,isGroup,customMessage){if(!isGroup||!this.sock)return;try{const metadata=await this.sock.groupMetadata(jid);const participants=metadata.participants.map(p=>p.id);await this.sock.sendMessage(jid,{text:customMessage||"\u{1F4E2} *Announcement from Admin*",mentions:participants},{quoted:msg})}catch(err){await this.reply(jid,msg,`\u274C Failed: ${err?.message}`)}}async cmdProMute(jid,msg,isGroup,mute){if(!isGroup||!this.sock)return;try{await this.sock.groupSettingUpdate(jid,mute?"announcement":"not_announcement");await this.reply(jid,msg,`\u{1F512} Group chat ${mute?"MUTED (Only admins can send messages)":"UNMUTED (All members can send messages)"}.`)}catch(err){await this.reply(jid,msg,`\u274C Setting update failed: ${err?.message||"Ensure bot is Admin"}`)}}async cmdProWelcome(jid,msg,isOwner,_state){if(!isOwner)return;this.state.config.welcomeMessage=false;await this.reply(jid,msg,`\u{1F534} Automated Group Welcome & Goodbye messages are permanently disabled.`)}async cmdProBroadcast(jid,msg,isOwner,text){if(!isOwner){await this.reply(jid,msg,"\u274C Only bot owner can broadcast messages.");return}if(!text){await this.reply(jid,msg,`\u{1F4E2} Please specify broadcast message.
 _Example: ${this.state.config.prefix}broadcast Maintenance tonight at 10 PM_`);return}await this.reply(jid,msg,`\u{1F4E2} *BROADCAST DISPATCHED:*
 
 "${text}"

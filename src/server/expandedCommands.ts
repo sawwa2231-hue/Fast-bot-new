@@ -1045,15 +1045,15 @@ Send or forward any "View Once" (1-time view) photo or video, and YASHI HALLS wi
       return true;
 
     case "welcome":
-      await reply(`👋 *GROUP WELCOME BANNER:* 🟢 CONFIGURED
+      await reply(`👋 *GROUP WELCOME BANNER:* 🔴 DISABLED
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-New members joining will receive an automated greeting banner with their profile mention, rules, and group name! 🌟`);
+Automated group welcome messages have been disabled and will not be sent when members join.`);
       return true;
 
     case "goodbye":
-      await reply(`🚪 *GROUP GOODBYE NOTICE:* 🟢 CONFIGURED
+      await reply(`🚪 *GROUP GOODBYE NOTICE:* 🔴 DISABLED
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-When a participant leaves the group, an automatic farewell alert is logged in group chat!`);
+Automated group goodbye messages have been disabled and will not be sent when members leave.`);
       return true;
 
     case "antibadword":

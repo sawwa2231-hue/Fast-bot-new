@@ -87,7 +87,7 @@ export const EditBotModal: React.FC = () => {
   const [callDetectorEnabled, setCallDetectorEnabled] = useState<boolean>(cfg?.callDetectorEnabled ?? true);
   const [antiLink, setAntiLink] = useState<boolean>(cfg?.antiLink ?? false);
   const [antiSpam, setAntiSpam] = useState<boolean>(cfg?.antiSpam ?? false);
-  const [welcomeMessage, setWelcomeMessage] = useState<boolean>(cfg?.welcomeMessage ?? true);
+  const [welcomeMessage, setWelcomeMessage] = useState<boolean>(cfg?.welcomeMessage ?? false);
   const [customGreetingSinhala, setCustomGreetingSinhala] = useState(cfg?.customGreetingSinhala || '');
   const [customGreetingEnglish, setCustomGreetingEnglish] = useState(cfg?.customGreetingEnglish || '');
 
@@ -111,7 +111,7 @@ export const EditBotModal: React.FC = () => {
       setCallDetectorEnabled(c.callDetectorEnabled ?? true);
       setAntiLink(c.antiLink ?? false);
       setAntiSpam(c.antiSpam ?? false);
-      setWelcomeMessage(c.welcomeMessage ?? true);
+      setWelcomeMessage(c.welcomeMessage ?? false);
       setCustomGreetingSinhala(c.customGreetingSinhala || '');
       setCustomGreetingEnglish(c.customGreetingEnglish || '');
     }
