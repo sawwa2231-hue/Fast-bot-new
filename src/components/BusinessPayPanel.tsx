@@ -59,6 +59,10 @@ interface PayOrder {
   matchedBank?: string;
   createdAt: string;
   paidAt?: string;
+  autoStatus?: string;
+  deliveryAction?: string;
+  licenseKey?: string;
+  errorMessage?: string;
 }
 
 interface PayStatusPayload {
@@ -132,6 +136,7 @@ export const BusinessPayPanel: React.FC<BusinessPayPanelProps> = ({
   const [waTargetPhone, setWaTargetPhone] = useState('');
   const [isSendingWaApk, setIsSendingWaApk] = useState(false);
   const [isDownloadingApk, setIsDownloadingApk] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   const handleSendWaApk = async () => {
     if (isSendingWaApk) return;
@@ -321,7 +326,9 @@ export const BusinessPayPanel: React.FC<BusinessPayPanelProps> = ({
   };
 
   const handleOrderStatusChange = async (orderId: string, status: PayOrder['status']) => {
+    if (busyOrderId === orderId) return;
     soundFX.playClick();
+    setBusyOrderId(orderId);
     try {
       const res = await fetch(`/api/business/pay/orders/${encodeURIComponent(orderId)}/status`, {
         method: 'POST',
@@ -334,13 +341,16 @@ export const BusinessPayPanel: React.FC<BusinessPayPanelProps> = ({
       const json = await res.json();
       if (json.success) {
         soundFX.playSuccess();
-        onToast(`Order ${orderId} marked as ${status.toUpperCase()}`, 'success');
+        onToast(json.message || `Order ${orderId} marked as ${status.toUpperCase()}`, 'success');
         await fetchPayStatus();
       } else {
         onToast(json.message || 'Failed to update order', 'error');
+        await fetchPayStatus();
       }
     } catch {
       onToast('Failed to update order', 'error');
+    } finally {
+      setBusyOrderId(null);
     }
   };
 
@@ -825,63 +835,101 @@ export const BusinessPayPanel: React.FC<BusinessPayPanelProps> = ({
           </div>
         ) : (
           <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-            {data.orders.map((ord) => (
-              <div
-                key={ord.id}
-                className="p-3 rounded-2xl bg-[#080d18] border border-[#1b273b] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono font-bold text-amber-300">{ord.id}</span>
-                    <span aria-hidden="true" className="text-slate-600">&middot;</span>
-                    <span className="font-bold text-white truncate">{ord.productName}</span>
-                    {ord.packageDays && (
+            {data.orders.map((ord) => {
+              const isBusy = busyOrderId === ord.id;
+              return (
+                <div
+                  key={ord.id}
+                  className="p-3 rounded-2xl bg-[#080d18] border border-[#1b273b] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono font-bold text-amber-300">{ord.id}</span>
+                      <span aria-hidden="true" className="text-slate-600">&middot;</span>
+                      <span className="font-bold text-white truncate">{ord.productName}</span>
+                      {ord.packageDays && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-600">&middot;</span>
+                          <span className="text-slate-300">{ord.packageDays}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                      +{ord.customerNumber} &middot; {ord.priceDisplay} (LKR {ord.amountLkr.toLocaleString()})
+                    </div>
+                    {ord.licenseKey && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <span className="text-[11px] font-mono text-emerald-300 font-bold truncate">
+                          🔑 {ord.licenseKey}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyText(`key-${ord.id}`, ord.licenseKey!, 'License Key')}
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                        >
+                          {copiedField === `key-${ord.id}` ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    )}
+                    {ord.autoStatus === 'DELIVERY_FAILED' && ord.errorMessage && (
+                      <div className="text-[11px] text-rose-400 truncate max-w-md pt-0.5">
+                        ⚠️ {ord.errorMessage}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`text-[11px] font-mono font-bold uppercase ${
+                        ord.status === 'paid'
+                          ? 'text-emerald-400'
+                          : ord.status === 'cancelled'
+                          ? 'text-rose-400'
+                          : ord.autoStatus === 'DELIVERY_FAILED'
+                          ? 'text-rose-400'
+                          : 'text-amber-300'
+                      }`}
+                    >
+                      {ord.status === 'paid'
+                        ? 'PAID'
+                        : ord.status === 'cancelled'
+                        ? 'CANCELLED'
+                        : ord.autoStatus === 'DELIVERY_FAILED'
+                        ? 'RETRY NEEDED'
+                        : 'PENDING'}
+                    </span>
+                    {ord.status === 'pending_payment' && (
                       <>
-                        <span aria-hidden="true" className="text-slate-600">&middot;</span>
-                        <span className="text-slate-300">{ord.packageDays}</span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleOrderStatusChange(ord.id, 'paid')}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>
+                            {isBusy
+                              ? 'Sending...'
+                              : ord.deliveryAction === 'DRIPCLIENT_KEY'
+                              ? 'Approve & Send Key'
+                              : 'Mark Paid'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleOrderStatusChange(ord.id, 'cancelled')}
+                          className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          title="Cancel Order"
+                        >
+                          <XCircle className="w-3 h-3" />
+                        </button>
                       </>
                     )}
                   </div>
-                  <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-                    +{ord.customerNumber} &middot; {ord.priceDisplay} (LKR {ord.amountLkr.toLocaleString()})
-                  </div>
                 </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <span
-                    className={`text-[11px] font-mono font-bold uppercase ${
-                      ord.status === 'paid'
-                        ? 'text-emerald-400'
-                        : ord.status === 'cancelled'
-                        ? 'text-rose-400'
-                        : 'text-amber-300'
-                    }`}
-                  >
-                    {ord.status === 'paid' ? 'PAID' : ord.status === 'cancelled' ? 'CANCELLED' : 'PENDING'}
-                  </span>
-                  {ord.status === 'pending_payment' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleOrderStatusChange(ord.id, 'paid')}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Mark Paid</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOrderStatusChange(ord.id, 'cancelled')}
-                        className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                        title="Cancel Order"
-                      >
-                        <XCircle className="w-3 h-3" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -123,11 +123,11 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
 
   const [sectionTab, setSectionTab] = useState<'store' | 'connect' | 'pay' | 'auto-orders'>(() => {
     if (initialSection) {
-      return initialSection === 'auto-orders' && !isMasterGloryAdmin ? 'store' : initialSection;
+      return initialSection === 'auto-orders' && !isAdmin ? 'store' : initialSection;
     }
     try {
       const init = sessionStorage.getItem('yashi_biz_initial_tab');
-      if (init === 'pay' || (init === 'auto-orders' && isMasterGloryAdmin)) {
+      if (init === 'pay' || (init === 'auto-orders' && isAdmin)) {
         sessionStorage.removeItem('yashi_biz_initial_tab');
         return init;
       }
@@ -137,19 +137,19 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
 
   useEffect(() => {
     if (initialSection) {
-      if (initialSection === 'auto-orders' && !isMasterGloryAdmin) {
+      if (initialSection === 'auto-orders' && !isAdmin) {
         setSectionTab('store');
       } else {
         setSectionTab(initialSection);
       }
     }
-  }, [initialSection, isMasterGloryAdmin]);
+  }, [initialSection, isAdmin]);
 
   useEffect(() => {
-    if (!isMasterGloryAdmin && sectionTab === 'auto-orders') {
+    if (!isAdmin && sectionTab === 'auto-orders') {
       setSectionTab('store');
     }
-  }, [isMasterGloryAdmin, sectionTab]);
+  }, [isAdmin, sectionTab]);
   const [autoOrderInitialSubTab, setAutoOrderInitialSubTab] = useState<'orders' | 'guild'>('orders');
   const [botState, setBotState] = useState<ServerBotState | null>(null);
   const [logs, setLogs] = useState<ServerBotLog[]>([]);
@@ -1287,7 +1287,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
           )}
 
           {/* Main Sub-navigation Segmented Control */}
-          <div className={`grid gap-1.5 p-1.5 rounded-2xl bg-[#0c121e] border border-[#1e2a3c] ${isMasterGloryAdmin ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
+          <div className={`grid gap-1.5 p-1.5 rounded-2xl bg-[#0c121e] border border-[#1e2a3c] ${isAdmin ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
             <button
               type="button"
               onClick={() => {
@@ -1304,7 +1304,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
               <span className="truncate">Store ({store?.products?.length || 0})</span>
             </button>
 
-            {isMasterGloryAdmin && (
+            {isAdmin && (
               <button
                 type="button"
                 onClick={() => {
@@ -1528,7 +1528,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
         </div>
       )}
 
-      {sectionTab === 'auto-orders' && isMasterGloryAdmin ? (
+      {sectionTab === 'auto-orders' && isAdmin ? (
         <AutoOrderManagementView
           tenantId={businessBotUserId}
           onToast={addToast}

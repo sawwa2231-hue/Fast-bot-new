@@ -1677,7 +1677,7 @@ Type ".menu" to explore our services.
         });
       const isAdminApprovalAction =
         rawExtractedText.startsWith("yh_admin_") ||
-        /^(confirm|reject)\s+yh-\d+/i.test(rawExtractedText.trim());
+        /^[.!]?(confirm|reject)\s+#?yh-\d+/i.test(rawExtractedText.trim());
       const isBankCardCmd =
         lowerBiz === `${bizPrefix}bank` ||
         lowerBiz === ".bank" ||
@@ -1718,9 +1718,11 @@ Type ".menu" to explore our services.
       } else if (!isGroup || isBizActionId) {
         const senderDigitsBiz = sender.split(":")[0].split("@")[0].replace(/\D/g, "");
         const ownerDigitsBiz = (this.state.config.ownerNumber || "94740712934").replace(/\D/g, "");
+        const pairedDigitsBiz = (this.state.pairedNumber || this.sock?.user?.id?.split(":")?.[0]?.split("@")?.[0] || "").replace(/\D/g, "");
         const isBizOwner = Boolean(
           msg.key.fromMe ||
-          (ownerDigitsBiz.length >= 8 && senderDigitsBiz.includes(ownerDigitsBiz.slice(-9)))
+          (ownerDigitsBiz.length >= 8 && senderDigitsBiz.includes(ownerDigitsBiz.slice(-9))) ||
+          (pairedDigitsBiz.length >= 8 && senderDigitsBiz.includes(pairedDigitsBiz.slice(-9)))
         );
         if (!this.isBusinessUnlocked()) {
           this.addLog("WARN", `🔒 [BUSINESS BOT LOCKED] Blocked incoming Business Bot action from ${sender.split("@")[0]} (30-day BUSINESS plan inactive/expired).`);
@@ -8593,9 +8595,9 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       },
       getOwnerJid: (): string | null => {
         const ownerDigits = (
+          this.state.config.ownerNumber ||
           this.state.pairedNumber ||
           this.sock?.user?.id?.split(":")?.[0]?.split("@")?.[0] ||
-          this.state.config.ownerNumber ||
           ""
         ).replace(/\D/g, "");
         return ownerDigits.length >= 8 ? `${ownerDigits}@s.whatsapp.net` : null;
@@ -9136,6 +9138,55 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
         ? [{ displayText: "💬 Contact Owner", url: `https://wa.me/${ownerDigits}` }]
         : [],
     });
+
+    // Notify Business Owner on WhatsApp with 1-tap Confirm button when a customer creates an order
+    if (this.sock && this.state.isOnline) {
+      const dispatcher = this.getAutoOrderWhatsAppDispatcher();
+      const targets = new Set<string>();
+      const connectedJid = dispatcher.getConnectedBotJid?.();
+      const configuredOwnerJid = dispatcher.getOwnerJid?.();
+      const customerDigits = senderTag.replace(/\D/g, "");
+      if (connectedJid) targets.add(connectedJid);
+      if (configuredOwnerJid) targets.add(configuredOwnerJid);
+
+      const alertBody = [
+        `🛒 *NEW CUSTOMER ORDER*`,
+        `🧾 *Order ID:* ${autoOrder.id}`,
+        `👤 *Customer:* ${customerName} (+${senderTag})`,
+        `🛍️ *Product:* ${product.name}${chosenDays ? ` (${chosenDays})` : ""}`,
+        `💰 *Amount:* ${chosenPrice}${finalAmountLkr > 0 ? ` (LKR ${finalAmountLkr.toLocaleString("en-US")})` : ""}`,
+        autoOrder.deliveryAction === "DRIPCLIENT_KEY"
+          ? `🔑 *Auto Delivery:* Confirm කළ වහාම DripClient Key එක Customer වෙත ස්වයංක්‍රීයව යැවේ.`
+          : `📦 *Action:* ${autoOrder.deliveryAction}`,
+        ``,
+        `👉 Confirm කිරීමට පහත Button එක ඔබන්න හෝ \`confirm ${autoOrder.id}\` යවන්න.`,
+      ].join("\n");
+
+      for (const targetJid of targets) {
+        const targetDigits = targetJid.split("@")[0].replace(/\D/g, "");
+        if (!targetDigits || (customerDigits.length >= 8 && targetDigits.slice(-9) === customerDigits.slice(-9))) {
+          continue;
+        }
+        if (dispatcher.sendInteractiveCard) {
+          await dispatcher
+            .sendInteractiveCard(targetJid, {
+              title: `🔔 NEW ORDER • ${autoOrder.id}`,
+              text: alertBody,
+              footer: `${store.storeName} • Tap Confirm After Payment`,
+              buttons: [
+                {
+                  id: `yh_admin_confirm:${autoOrder.id}`,
+                  text: autoOrder.deliveryAction === "DRIPCLIENT_KEY" ? "✅ Confirm & Send Key" : "✅ Confirm Payment",
+                },
+                { id: `yh_admin_reject:${autoOrder.id}`, text: "❌ Reject Order" },
+              ],
+            })
+            .catch(() => {});
+        } else {
+          await dispatcher.sendMessage(targetJid, alertBody).catch(() => {});
+        }
+      }
+    }
   }
 
   async handleIncomingBusinessPayment(
@@ -9914,7 +9965,9 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
                         ? "Duplicate Receipt Rejected"
                         : "Receipt Received — Verifying Payment",
                   subline: isVerified
-                    ? "ඔබගේ ගෙවීම තහවුරු විය! පහත Guild Configuration කාඩ්පතින් ඔබේ විස්තර එවන්න."
+                    ? pendingOrder.serviceType === "GUILD_SERVICE"
+                      ? "ඔබගේ ගෙවීම තහවුරු විය! පහත Guild Configuration කාඩ්පතින් ඔබේ විස්තර එවන්න."
+                      : "ඔබගේ ගෙවීම තහවුරු විය! ඔබගේ ඇණවුම ස්වයංක්‍රීයව ලබා දෙමින් පවතී..."
                     : verification.status === "REJECTED_AMOUNT_MISMATCH"
                       ? `අවශ්‍ය මුදල LKR ${pendingOrder.amountLkr} නමුත් Receipt එකේ LKR ${ocr?.amountLkr || "?"} ලෙස සඳහන් වේ. නිවැරදි Receipt එකක් එවන්න.`
                       : isRejected
@@ -10006,7 +10059,7 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       // 00-APPROVAL. OWNER PAYMENT CONFIRM / REJECT BUTTONS & COMMANDS (CONNECTED BOT NUMBER)
       const adminConfirmMatch =
         trimmed.match(/^yh_admin_confirm:(YH-\d{3,10})$/i) ||
-        trimmed.match(/^confirm\s+(YH-\d{3,10})$/i);
+        trimmed.match(/^[.!]?confirm\s+#?(YH-\d{3,10})$/i);
       if (adminConfirmMatch) {
         if (!isOwner && !msg.key.fromMe) {
           await this.sock.sendMessage(jid, { text: "🔒 Payment Confirm කිරීමට Owner අවසරය අවශ්‍ය වේ." }, msg ? { quoted: msg } : undefined).catch(() => {});
@@ -10031,7 +10084,9 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
               detectedAmountLkr: approveRes.order.amountLkr,
               bankName: approveRes.order.payment?.bank || "Admin Verified",
               headline: "Payment Confirmed by Admin!",
-              subline: "ඔබගේ ගෙවීම සාර්ථකව තහවුරු විය!",
+              subline: approveRes.order.delivery?.licenseKey
+                ? "ඔබගේ ගෙවීම තහවුරු වී ඇත! License Key එක මෙම චැට් එකට එවා ඇත."
+                : "ඔබගේ ගෙවීම සාර්ථකව තහවුරු විය!",
               height: 315,
             });
             await dispatcher.sendHtmlAppCard?.(approveRes.order.customerJid, verifiedHtml, {
@@ -10039,11 +10094,22 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
               height: 315,
             });
           }
+          const deliveredKey = approveRes.order.delivery?.licenseKey;
           await this.sock
             .sendMessage(
               jid,
               {
-                text: `✅ *PAYMENT CONFIRMED!*\n🧾 *Order ID:* ${targetOrderId}\n👤 *Customer:* ${approveRes.order.customerName} (+${approveRes.order.customerNumber})\n💰 *Amount:* LKR ${approveRes.order.amountLkr.toLocaleString("en-US")}\n🚀 ${approveRes.message}`,
+                text: [
+                  `✅ *PAYMENT CONFIRMED!*`,
+                  `🧾 *Order ID:* ${targetOrderId}`,
+                  `👤 *Customer:* ${approveRes.order.customerName} (+${approveRes.order.customerNumber})`,
+                  `🛍️ *Product:* ${approveRes.order.productName}${approveRes.order.packageDays ? ` (${approveRes.order.packageDays})` : ""}`,
+                  `💰 *Amount:* LKR ${approveRes.order.amountLkr.toLocaleString("en-US")}`,
+                  deliveredKey ? `🔑 *License Key:* \`${deliveredKey}\`` : "",
+                  `🚀 ${approveRes.message}`,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
               },
               msg ? { quoted: msg } : undefined
             )
@@ -10062,7 +10128,7 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
 
       const adminRejectMatch =
         trimmed.match(/^yh_admin_reject:(YH-\d{3,10})$/i) ||
-        trimmed.match(/^reject\s+(YH-\d{3,10})$/i);
+        trimmed.match(/^[.!]?reject\s+#?(YH-\d{3,10})$/i);
       if (adminRejectMatch) {
         if (!isOwner && !msg.key.fromMe) {
           await this.sock.sendMessage(jid, { text: "🔒 Payment Reject කිරීමට Owner අවසරය අවශ්‍ය වේ." }, msg ? { quoted: msg } : undefined).catch(() => {});

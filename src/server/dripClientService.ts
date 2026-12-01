@@ -778,3 +778,365 @@ export async function syncDripClientProductsToStore(
     syncedAt,
   };
 }
+
+export interface DripClientGenerateKeyResult {
+  success: boolean;
+  keys: string[];
+  primaryKey: string;
+  orderId?: string;
+  variantId: number;
+  productName?: string;
+  variantName?: string;
+  expiresAt?: string;
+  balance?: string;
+  currency?: string;
+  rawResponse?: any;
+}
+
+export interface DripClientApiError extends Error {
+  statusCode?: number;
+  code?: string;
+  retryable?: boolean;
+  rawResponse?: any;
+}
+
+function extractKeysFromDripResponse(json: any): string[] {
+  const collected: string[] = [];
+  const pushKey = (val: unknown) => {
+    if (typeof val === 'string' && val.trim()) {
+      const k = val.trim();
+      if (!collected.includes(k)) collected.push(k);
+    } else if (val && typeof val === 'object') {
+      const obj = val as Record<string, any>;
+      const candidate = obj.key || obj.license_key || obj.code || obj.serial || obj.value;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        const k = candidate.trim();
+        if (!collected.includes(k)) collected.push(k);
+      }
+    }
+  };
+
+  if (!json || typeof json !== 'object') return collected;
+
+  if (Array.isArray(json.keys)) json.keys.forEach(pushKey);
+  if (Array.isArray(json.data?.keys)) json.data.keys.forEach(pushKey);
+  if (Array.isArray(json.order?.keys)) json.order.keys.forEach(pushKey);
+  if (Array.isArray(json.result?.keys)) json.result.keys.forEach(pushKey);
+
+  pushKey(json.key);
+  pushKey(json.license_key);
+  pushKey(json.code);
+  pushKey(json.serial);
+  pushKey(json.data?.key);
+  pushKey(json.data?.license_key);
+  pushKey(json.order?.key);
+  pushKey(json.order?.license_key);
+  pushKey(json.result?.key);
+
+  return collected;
+}
+
+/**
+ * Generates/purchases a panel license key via DripClient API (POST /api/v1/generate_key.php).
+ * Uses client_order_id for strict server-side idempotency so retries never double-charge.
+ */
+export async function generateDripClientKey(
+  tenantId: string,
+  options: {
+    variantId: number;
+    clientOrderId?: string;
+    quantity?: number;
+    apiVersion?: string;
+    forceAdmin?: boolean;
+  }
+): Promise<DripClientGenerateKeyResult> {
+  const forceAdmin = Boolean(options?.forceAdmin);
+  if (!forceAdmin && !isAuthorizedAdminTenant(tenantId)) {
+    const err = new Error('DripClient API key generation is restricted to authorized Admin accounts.') as DripClientApiError;
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const { apiKey } = resolveDripClientApiKey(tenantId, { forceAdmin });
+  if (!apiKey) {
+    const err = new Error('DripClient API key is not configured for this store.') as DripClientApiError;
+    err.statusCode = 401;
+    throw err;
+  }
+
+  const variantId = Number(options.variantId);
+  if (!Number.isFinite(variantId) || variantId <= 0) {
+    const err = new Error('Valid DripClient variant_id is required to generate a key.') as DripClientApiError;
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const bodyParams = new URLSearchParams();
+  bodyParams.set('variant_id', String(Math.floor(variantId)));
+  bodyParams.set('quantity', String(Math.max(1, Math.floor(Number(options.quantity) || 1))));
+  if (options.clientOrderId && String(options.clientOrderId).trim()) {
+    bodyParams.set('client_order_id', String(options.clientOrderId).trim().slice(0, 80));
+  }
+  if (options.apiVersion && String(options.apiVersion).trim()) {
+    bodyParams.set('api_version', String(options.apiVersion).trim());
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+
+  try {
+    const res = await fetch(`${DRIPCLIENT_BASE_URL}/generate_key.php`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': BROWSER_USER_AGENT,
+      },
+      body: bodyParams.toString(),
+      signal: controller.signal,
+    });
+
+    const rawText = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      json = null;
+    }
+
+    if (!res.ok || !json || json.success === false) {
+      const rawMsg =
+        json?.error ||
+        json?.message ||
+        (rawText && rawText.length < 250 ? rawText : '') ||
+        `DripClient API HTTP ${res.status}`;
+      const err = new Error(redactDripClientSecrets(String(rawMsg), apiKey)) as DripClientApiError;
+      err.statusCode = res.status || 500;
+      err.code = json?.code ? String(json.code) : undefined;
+      err.retryable = typeof json?.retryable === 'boolean' ? json.retryable : undefined;
+      err.rawResponse = json || undefined;
+      throw err;
+    }
+
+    const keys = extractKeysFromDripResponse(json);
+    if (keys.length === 0) {
+      const err = new Error('DripClient API succeeded without returning a license key.') as DripClientApiError;
+      err.statusCode = 502;
+      err.rawResponse = json;
+      throw err;
+    }
+
+    const updatedBalance =
+      json.balance ?? json.remaining_balance ?? json.new_balance ?? json.data?.balance;
+    if (updatedBalance !== undefined && updatedBalance !== null) {
+      try {
+        const existingVault = readVault(tenantId);
+        writeVault(tenantId, {
+          ...existingVault,
+          lastBalance: String(updatedBalance),
+          lastBalanceCheckedAt: new Date().toISOString(),
+        });
+      } catch {
+        // non-fatal balance cache update
+      }
+    }
+
+    return {
+      success: true,
+      keys,
+      primaryKey: keys[0],
+      orderId:
+        json.order_id !== undefined
+          ? String(json.order_id)
+          : json.id !== undefined
+            ? String(json.id)
+            : json.data?.order_id !== undefined
+              ? String(json.data.order_id)
+              : undefined,
+      variantId: Math.floor(variantId),
+      productName: json.product_name || json.data?.product_name,
+      variantName: json.variant_name || json.data?.variant_name,
+      expiresAt: json.expires_at || json.expiry || json.data?.expires_at,
+      balance: updatedBalance !== undefined && updatedBalance !== null ? String(updatedBalance) : undefined,
+      currency: json.currency || json.data?.currency || 'USD',
+      rawResponse: json,
+    };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      const timeoutErr = new Error('DripClient key generation request timed out.') as DripClientApiError;
+      timeoutErr.statusCode = 504;
+      timeoutErr.retryable = true;
+      throw timeoutErr;
+    }
+    if (err && typeof err === 'object' && 'statusCode' in err) {
+      throw err;
+    }
+    const wrapped = new Error(
+      redactDripClientSecrets(err?.message || 'Failed to contact DripClient API', apiKey)
+    ) as DripClientApiError;
+    wrapped.statusCode = 500;
+    throw wrapped;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface ResolvedDripClientVariant {
+  variantId: number;
+  productId?: number;
+  productName?: string;
+  variantName?: string;
+  apiVersion?: string;
+  inStock?: boolean;
+}
+
+function normalizeDurationKey(label?: string): string {
+  return String(label || '')
+    .toLowerCase()
+    .replace(/\bhoure?s?\b/g, 'hour')
+    .replace(/\bdays?\b/g, 'day')
+    .replace(/\bmonths?\b/g, 'month')
+    .replace(/\byears?|yers\b/g, 'year')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+export function resolveDripClientVariantFromStoreSync(
+  tenantId: string,
+  input: {
+    productId?: string;
+    productName?: string;
+    packageId?: string;
+    packageDays?: string;
+  }
+): ResolvedDripClientVariant | null {
+  const pid = String(input.productId || '').trim();
+  if (pid === 'guild-service') return null;
+
+  const pkgId = String(input.packageId || '').trim();
+  const directVarMatch = pkgId.match(/^dc-var-(\d+)$/i);
+  const store = getBusinessStore(tenantId, { isAdmin: true });
+  const matchedProd =
+    store.products.find((p) => pid && p.id === pid) ||
+    store.products.find(
+      (p) =>
+        input.productName &&
+        normalizeMatchKey(p.name) === normalizeMatchKey(input.productName)
+    );
+
+  if (directVarMatch) {
+    return {
+      variantId: Number(directVarMatch[1]),
+      productId: matchedProd?.externalProductId,
+      productName: matchedProd?.name || input.productName,
+      variantName: input.packageDays,
+    };
+  }
+
+  if (matchedProd && Array.isArray(matchedProd.packages)) {
+    const normDays = normalizeDurationKey(input.packageDays);
+    const matchedPkg =
+      matchedProd.packages.find((pk) => pkgId && pk.id === pkgId) ||
+      (normDays
+        ? matchedProd.packages.find((pk) => normalizeDurationKey(pk.days) === normDays)
+        : undefined);
+    if (matchedPkg) {
+      const m = String(matchedPkg.id || '').match(/^dc-var-(\d+)$/i);
+      if (m) {
+        return {
+          variantId: Number(m[1]),
+          productId: matchedProd.externalProductId,
+          productName: matchedProd.name,
+          variantName: matchedPkg.days,
+          inStock: matchedPkg.inStock !== false,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+export async function resolveDripClientVariantForOrder(
+  tenantId: string,
+  input: {
+    productId?: string;
+    productName?: string;
+    packageId?: string;
+    packageDays?: string;
+    fetchLiveIfMissing?: boolean;
+  }
+): Promise<ResolvedDripClientVariant | null> {
+  if (String(input.productId || '').trim() === 'guild-service') return null;
+
+  const { apiKey } = resolveDripClientApiKey(tenantId, { forceAdmin: true });
+  if (!apiKey) return null;
+
+  const syncMatch = resolveDripClientVariantFromStoreSync(tenantId, input);
+  if (syncMatch && !input.fetchLiveIfMissing) {
+    return syncMatch;
+  }
+
+  // When fetchLiveIfMissing is enabled (e.g. during order delivery), inspect live DripClient variants
+  // so we also pick up is_balamod api_version OR resolve legacy placeholder orders (e.g. prod-phanthom / pkg-ph-3h).
+  try {
+    const variants = await fetchDripClientProducts(apiKey);
+    if (syncMatch?.variantId) {
+      const exactVar = variants.find((v) => Number(v.variant_id) === syncMatch.variantId);
+      if (exactVar) {
+        return {
+          variantId: Number(exactVar.variant_id),
+          productId: Number(exactVar.product_id),
+          productName: exactVar.product_name,
+          variantName: exactVar.variant_name,
+          apiVersion: exactVar.is_balamod ? exactVar.api_version || (exactVar.supports_v2 ? 'v2' : 'v1') : undefined,
+          inStock: Boolean(exactVar.in_stock),
+        };
+      }
+      return syncMatch;
+    }
+
+    const store = getBusinessStore(tenantId, { isAdmin: true });
+    const storeProd =
+      store.products.find((p) => input.productId && p.id === input.productId) ||
+      store.products.find(
+        (p) => input.productName && normalizeMatchKey(p.name) === normalizeMatchKey(input.productName)
+      );
+
+    const extProdId = storeProd?.externalProductId;
+    const normProdName = normalizeMatchKey(input.productName || storeProd?.name || '');
+    const normDays = normalizeDurationKey(input.packageDays);
+
+    let productVariants = extProdId
+      ? variants.filter((v) => Number(v.product_id) === extProdId)
+      : [];
+
+    if (productVariants.length === 0 && normProdName) {
+      productVariants = variants.filter((v) => {
+        const vn = normalizeMatchKey(v.product_name);
+        return vn === normProdName || (normProdName.length >= 6 && (vn.includes(normProdName) || normProdName.includes(vn)));
+      });
+    }
+
+    if (productVariants.length > 0) {
+      const varMatch = normDays
+        ? productVariants.find((v) => normalizeDurationKey(v.variant_name) === normDays)
+        : productVariants[0];
+      if (varMatch) {
+        return {
+          variantId: Number(varMatch.variant_id),
+          productId: Number(varMatch.product_id),
+          productName: varMatch.product_name,
+          variantName: varMatch.variant_name,
+          apiVersion: varMatch.is_balamod ? varMatch.api_version || (varMatch.supports_v2 ? 'v2' : 'v1') : undefined,
+          inStock: Boolean(varMatch.in_stock),
+        };
+      }
+    }
+  } catch {
+    if (syncMatch) return syncMatch;
+  }
+
+  return syncMatch;
+}
+

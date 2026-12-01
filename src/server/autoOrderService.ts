@@ -25,7 +25,16 @@ import {
   maskSecretDisplay,
   redactFFGlorySecrets,
 } from './ffgloryClient';
-import type { BusinessPayEvent } from './businessPayService';
+import {
+  updateBusinessPayOrderStatus,
+  type BusinessPayEvent,
+} from './businessPayService';
+import {
+  generateDripClientKey,
+  resolveDripClientApiKey,
+  resolveDripClientVariantForOrder,
+  resolveDripClientVariantFromStoreSync,
+} from './dripClientService';
 import { extractPaymentReceiptWithAI, type ReceiptOcrData } from './receiptOcrService';
 import { adminStore } from './adminStore';
 import { AUTHORIZED_ADMIN_EMAILS, isAuthorizedAdminEmail } from './authService';
@@ -52,7 +61,7 @@ export type AutoOrderStatus =
   | 'MANUAL_REVIEW'
   | 'CANCELLED';
 
-export type DeliveryActionType = 'COUPON' | 'CLAN_GROUP' | 'MANUAL';
+export type DeliveryActionType = 'COUPON' | 'CLAN_GROUP' | 'DRIPCLIENT_KEY' | 'MANUAL';
 export type OperatingMode = 'TEST' | 'LIVE';
 export type OrderServiceType = 'GUILD_SERVICE' | 'PANEL_SERVICE' | 'STORE_PRODUCT';
 export type GuildBotQuantity = 4 | 8 | 12 | 16;
@@ -171,7 +180,7 @@ export interface AutoOrderPaymentDetails {
 }
 
 export interface AutoOrderDeliveryDetails {
-  provider: 'FFGLORY';
+  provider: 'FFGLORY' | 'DRIPCLIENT';
   mode: OperatingMode;
   actionType: DeliveryActionType;
   endpoint: string;
@@ -188,6 +197,12 @@ export interface AutoOrderDeliveryDetails {
   botCount?: number;
   region?: string;
   clanId?: string;
+  licenseKey?: string;
+  licenseKeys?: string[];
+  dripOrderId?: string;
+  dripVariantId?: number;
+  dripExpiresAt?: string;
+  remainingBalance?: string;
   rawResponse?: any;
   errorMessage?: string;
   errorCode?: number;
@@ -216,6 +231,9 @@ export interface AutoOrder {
     premium_credits?: number;
     region?: string;
     clan_id?: string;
+    drip_variant_id?: number;
+    drip_product_id?: number;
+    drip_api_version?: string;
   };
   status: AutoOrderStatus;
   statusReason?: string;
@@ -1396,10 +1414,27 @@ export async function processCustomerReceiptUpload(
       };
     }
 
-    // Otherwise execute standard auto delivery if configured
-    if (order.deliveryAction !== 'MANUAL' && state.settings.autoDeliverOnVerifiedPayment && state.settings.ffgloryEnabled) {
+    // Otherwise execute standard auto delivery if configured (DripClient Key or FFGlory)
+    if (
+      order.deliveryAction === 'DRIPCLIENT_KEY' ||
+      (order.deliveryAction !== 'MANUAL' && state.settings.autoDeliverOnVerifiedPayment && state.settings.ffgloryEnabled)
+    ) {
       await executeAutoOrderDelivery(safeTenant, order.id, { actor: 'receipt_and_bank_verifier', dispatcher });
       return { status: 'VERIFIED', order, customerReplyText: '' };
+    }
+
+    if (order.serviceType !== 'GUILD_SERVICE' && isAuthorizedAdminTenant(safeTenant)) {
+      const resolvedDrip = await resolveDripClientVariantForOrder(safeTenant, {
+        productId: order.productId,
+        productName: order.productName,
+        packageId: order.packageId,
+        packageDays: order.packageDays,
+        fetchLiveIfMissing: true,
+      });
+      if (resolvedDrip?.variantId) {
+        await executeAutoOrderDelivery(safeTenant, order.id, { actor: 'receipt_and_bank_verifier', dispatcher });
+        return { status: 'VERIFIED', order, customerReplyText: '' };
+      }
     }
 
     return {
@@ -1473,7 +1508,9 @@ export async function processCustomerReceiptUpload(
       ocrRef ? `🔖 *Reference ID:* \`${ocrRef}\`` : '',
       ocrData?.amountLkr ? `💰 *Receipt Amount:* LKR ${ocrData.amountLkr.toLocaleString('en-US')}` : '',
       ``,
-      `⏳ අපගේ Bank Notification පද්ධතියෙන් හෝ Admin මඟින් මුදල් ලැබුණු බව තහවුරු වූ වහාම ඔබගේ *GLORY BOT CONFIGURATION* කාඩ්පත ස්වයංක්‍රීයව එවනු ලැබේ.`,
+      order.serviceType === 'GUILD_SERVICE'
+        ? `⏳ අපගේ Bank Notification පද්ධතියෙන් හෝ Admin මඟින් මුදල් ලැබුණු බව තහවුරු වූ වහාම ඔබගේ *GLORY BOT CONFIGURATION* කාඩ්පත ස්වයංක්‍රීයව එවනු ලැබේ.`
+        : `⏳ අපගේ Bank Notification පද්ධතියෙන් හෝ Admin මඟින් මුදල් ලැබුණු බව තහවුරු වූ වහාම ඔබගේ *PANEL LICENSE KEY / ORDER* එක ස්වයංක්‍රීයව එවනු ලැබේ.`,
     ]
       .filter(Boolean)
       .join('\n'),
@@ -1483,7 +1520,7 @@ export async function processCustomerReceiptUpload(
 /**
  * Sends a rich Payment Approval Card with the customer's receipt photo, full payment details,
  * and 2 Native WhatsApp Interactive Buttons (✅ Confirm Payment / ❌ Reject Payment) directly
- * to the connected bot's own paired WhatsApp number (falling back to configured owner number).
+ * to the connected bot's own paired WhatsApp number (and owner number if different).
  */
 async function sendOwnerPaymentApprovalCard(
   dispatcher: WhatsAppDeliveryDispatcher | undefined,
@@ -1497,8 +1534,18 @@ async function sendOwnerPaymentApprovalCard(
   }
 ): Promise<void> {
   if (!dispatcher) return;
-  const targetJid = dispatcher.getConnectedBotJid?.() || dispatcher.getOwnerJid?.();
-  if (!targetJid) return;
+  const connectedJid = dispatcher.getConnectedBotJid?.() || null;
+  const ownerJid = dispatcher.getOwnerJid?.() || null;
+  const targets: string[] = [];
+  if (connectedJid) targets.push(connectedJid);
+  if (ownerJid) {
+    const connDigits = (connectedJid || '').split('@')[0].replace(/\D/g, '');
+    const ownDigits = ownerJid.split('@')[0].replace(/\D/g, '');
+    if (!connectedJid || (ownDigits && connDigits.slice(-9) !== ownDigits.slice(-9))) {
+      targets.push(ownerJid);
+    }
+  }
+  if (targets.length === 0) return;
 
   const brandName = dispatcher.getStoreName() || 'YASHI HALLS';
   const pkgLabel = order.botQuantity ? `${order.botQuantity} BOTS` : order.packageDays || order.productName;
@@ -1525,21 +1572,23 @@ async function sendOwnerPaymentApprovalCard(
     .filter(Boolean)
     .join('\n');
 
-  if (dispatcher.sendInteractiveCard) {
-    await dispatcher
-      .sendInteractiveCard(targetJid, {
-        image: details.receiptImageBuffer || null,
-        title: `APPROVE PAYMENT • ${order.id}`,
-        text: approvalText,
-        footer: `${brandName} • Owner Payment Approval`,
-        buttons: [
-          { id: `yh_admin_confirm:${order.id}`, text: '✅ Confirm Payment' },
-          { id: `yh_admin_reject:${order.id}`, text: '❌ Reject Payment' },
-        ],
-      })
-      .catch(() => false);
-  } else {
-    await dispatcher.sendMessage(targetJid, approvalText).catch(() => false);
+  for (const targetJid of targets) {
+    if (dispatcher.sendInteractiveCard) {
+      await dispatcher
+        .sendInteractiveCard(targetJid, {
+          image: details.receiptImageBuffer || null,
+          title: `APPROVE PAYMENT • ${order.id}`,
+          text: approvalText,
+          footer: `${brandName} • Owner Payment Approval`,
+          buttons: [
+            { id: `yh_admin_confirm:${order.id}`, text: '✅ Confirm Payment' },
+            { id: `yh_admin_reject:${order.id}`, text: '❌ Reject Payment' },
+          ],
+        })
+        .catch(() => false);
+    } else {
+      await dispatcher.sendMessage(targetJid, approvalText).catch(() => false);
+    }
   }
 }
 
@@ -2783,7 +2832,7 @@ export function createAutoOrder(
   const state = getAutoOrderState(tenantId);
   const mapping = findProductMapping(tenantId, input.productId, input.packageId);
 
-  const deliveryAction: DeliveryActionType = mapping ? mapping.actionType : 'MANUAL';
+  let deliveryAction: DeliveryActionType = mapping ? mapping.actionType : 'MANUAL';
   const resolvedAmount =
     mapping?.priceLkrOverride && mapping.priceLkrOverride > 0
       ? mapping.priceLkrOverride
@@ -2797,6 +2846,23 @@ export function createAutoOrder(
     deliveryParams.region = (input.regionOverride || mapping.region || 'bd').trim().toLowerCase();
     if (input.clanId) {
       deliveryParams.clan_id = String(input.clanId).trim();
+    }
+  } else if (deliveryAction === 'MANUAL' && input.productId !== 'guild-service' && isAuthorizedAdminTenant(tenantId)) {
+    const { apiKey } = resolveDripClientApiKey(tenantId, { forceAdmin: true });
+    if (apiKey) {
+      const resolvedDrip = resolveDripClientVariantFromStoreSync(tenantId, {
+        productId: input.productId,
+        productName: input.productName,
+        packageId: input.packageId,
+        packageDays: input.packageDays,
+      });
+      if (resolvedDrip?.variantId) {
+        deliveryAction = 'DRIPCLIENT_KEY';
+        deliveryParams.drip_variant_id = resolvedDrip.variantId;
+        if (resolvedDrip.productId) {
+          deliveryParams.drip_product_id = resolvedDrip.productId;
+        }
+      }
     }
   }
 
@@ -2866,7 +2932,27 @@ export function buildWhatsAppDeliveryMessage(
 
   lines.push(``);
 
-  if (order.delivery?.actionType === 'COUPON' && order.delivery.couponCode) {
+  if (order.delivery?.actionType === 'DRIPCLIENT_KEY' && order.delivery.licenseKey) {
+    const allKeys =
+      Array.isArray(order.delivery.licenseKeys) && order.delivery.licenseKeys.length > 0
+        ? order.delivery.licenseKeys
+        : [order.delivery.licenseKey];
+    lines.push(`🔐 *YOUR PANEL LICENSE KEY:*`);
+    if (allKeys.length === 1) {
+      lines.push(`🔑 *Key:* \`${allKeys[0]}\``);
+    } else {
+      allKeys.forEach((k, idx) => {
+        lines.push(`🔑 *Key ${idx + 1}:* \`${k}\``);
+      });
+    }
+    if (order.delivery.dripExpiresAt) {
+      lines.push(`⏳ *Expires:* ${order.delivery.dripExpiresAt}`);
+    }
+    if (order.delivery.dripOrderId) {
+      lines.push(`🆔 *Provider Order:* #${order.delivery.dripOrderId}`);
+    }
+    lines.push(`📌 Tap & hold the key above to copy and activate your panel.`);
+  } else if (order.delivery?.actionType === 'COUPON' && order.delivery.couponCode) {
     lines.push(`🎟️ *YOUR FFGLORY COUPON DETAILS:*`);
     lines.push(`🔑 *Coupon Code:* \`${order.delivery.couponCode}\``);
     if ((order.delivery.basicCredits || 0) > 0) {
@@ -2975,8 +3061,251 @@ export async function executeAutoOrderDelivery(
       };
     }
 
+    // Auto-upgrade legacy or unmapped Store Panel orders to DripClient key delivery when DripClient variant matches
+    if (
+      order.serviceType !== 'GUILD_SERVICE' &&
+      isAuthorizedAdminTenant(safeTenant) &&
+      (order.deliveryAction === 'MANUAL' ||
+        (order.deliveryAction === 'DRIPCLIENT_KEY' && !order.deliveryParams?.drip_variant_id))
+    ) {
+      const resolvedDrip = await resolveDripClientVariantForOrder(safeTenant, {
+        productId: order.productId,
+        productName: order.productName,
+        packageId: order.packageId,
+        packageDays: order.packageDays,
+        fetchLiveIfMissing: true,
+      });
+      if (resolvedDrip?.variantId) {
+        order.deliveryAction = 'DRIPCLIENT_KEY';
+        order.deliveryParams = {
+          ...order.deliveryParams,
+          drip_variant_id: resolvedDrip.variantId,
+          ...(resolvedDrip.productId ? { drip_product_id: resolvedDrip.productId } : {}),
+          ...(resolvedDrip.apiVersion ? { drip_api_version: resolvedDrip.apiVersion } : {}),
+        };
+        saveAutoOrderState(state);
+      }
+    }
+
+    if (order.deliveryAction === 'DRIPCLIENT_KEY') {
+      const variantId = Number(order.deliveryParams?.drip_variant_id || 0);
+      if (!Number.isFinite(variantId) || variantId <= 0) {
+        order.status = 'DELIVERY_FAILED';
+        order.statusReason = 'Could not resolve DripClient variant ID for this panel/package.';
+        order.updatedAt = new Date().toISOString();
+        saveAutoOrderState(state);
+        return { success: false, order, message: order.statusReason };
+      }
+
+      const prevAttempts = order.delivery?.attemptCount || 0;
+      const endpoint = '/api/v1/generate_key.php';
+      const reqPayload: Record<string, any> = {
+        variant_id: variantId,
+        quantity: 1,
+        client_order_id: order.id,
+        ...(order.deliveryParams?.drip_api_version ? { api_version: order.deliveryParams.drip_api_version } : {}),
+      };
+
+      order.status = 'WAITING_DELIVERY';
+      order.mode = 'LIVE';
+      order.processingStage = 'WAITING_API_RESPONSE';
+      order.statusReason = `Generating license key from DripClient API (variant #${variantId})...`;
+      order.delivery = {
+        provider: 'DRIPCLIENT',
+        mode: 'LIVE',
+        actionType: 'DRIPCLIENT_KEY',
+        endpoint,
+        requestPayload: reqPayload,
+        attemptCount: prevAttempts + 1,
+        attemptedAt: new Date().toISOString(),
+        success: false,
+        dripVariantId: variantId,
+      };
+      order.updatedAt = new Date().toISOString();
+      appendAuditLog(
+        state,
+        options.actor || 'auto_delivery_engine',
+        'DRIPCLIENT_DELIVERY_STARTED',
+        `Attempt #${prevAttempts + 1} calling DripClient generate_key.php (variant ${variantId})`,
+        order.id
+      );
+      saveAutoOrderState(state);
+
+      try {
+        const dripRes = await generateDripClientKey(safeTenant, {
+          variantId,
+          clientOrderId: order.id,
+          quantity: 1,
+          apiVersion: order.deliveryParams?.drip_api_version,
+          forceAdmin: true,
+        });
+
+        const freshState = getAutoOrderState(safeTenant);
+        const freshIdx = freshState.orders.findIndex((o) => o.id === orderId);
+        if (freshIdx === -1) {
+          return { success: false, order: null, message: 'Order disappeared during DripClient delivery.' };
+        }
+
+        const deliveredOrder = freshState.orders[freshIdx];
+        deliveredOrder.status = 'DELIVERED';
+        deliveredOrder.mode = 'LIVE';
+        deliveredOrder.processingStage = 'LAUNCHED';
+        deliveredOrder.statusReason = `DripClient key generated & delivered (variant #${variantId}).`;
+        deliveredOrder.delivery = {
+          ...deliveredOrder.delivery!,
+          provider: 'DRIPCLIENT',
+          mode: 'LIVE',
+          actionType: 'DRIPCLIENT_KEY',
+          success: true,
+          completedAt: new Date().toISOString(),
+          licenseKey: dripRes.primaryKey,
+          licenseKeys: dripRes.keys,
+          dripOrderId: dripRes.orderId,
+          dripVariantId: dripRes.variantId,
+          dripExpiresAt: dripRes.expiresAt,
+          remainingBalance: dripRes.balance,
+          rawResponse: dripRes.rawResponse,
+          errorMessage: undefined,
+          errorCode: undefined,
+        };
+        deliveredOrder.updatedAt = new Date().toISOString();
+        appendAuditLog(
+          freshState,
+          options.actor || 'auto_delivery_engine',
+          'DRIPCLIENT_KEY_DELIVERED',
+          `Generated DripClient key for order ${deliveredOrder.id} (variant #${variantId})`,
+          deliveredOrder.id
+        );
+        saveAutoOrderState(freshState);
+
+        try {
+          updateBusinessPayOrderStatus(safeTenant, deliveredOrder.id, 'paid');
+        } catch {}
+
+        let sent = false;
+        if (options.dispatcher) {
+          const brandName = options.dispatcher.getStoreName() || 'YASHI HALLS';
+          const waText = buildWhatsAppDeliveryMessage(
+            deliveredOrder,
+            brandName,
+            freshState.settings.supportContact
+          );
+
+          if (deliveredOrder.customerJid) {
+            sent = await options.dispatcher.sendMessage(deliveredOrder.customerJid, waText).catch(() => false);
+          }
+          if (!sent && deliveredOrder.customerNumber) {
+            const digits = deliveredOrder.customerNumber.replace(/\D/g, '');
+            if (digits.length >= 8) {
+              const fallbackJid = `${digits}@s.whatsapp.net`;
+              if (fallbackJid !== deliveredOrder.customerJid) {
+                sent = await options.dispatcher.sendMessage(fallbackJid, waText).catch(() => false);
+              }
+            }
+          }
+
+          const postState = getAutoOrderState(safeTenant);
+          const postOrder = postState.orders.find((o) => o.id === orderId);
+          if (postOrder) {
+            postOrder.whatsappDelivered = sent;
+            if (sent) postOrder.whatsappDeliveredAt = new Date().toISOString();
+            saveAutoOrderState(postState);
+          }
+
+          const notifyTargets: string[] = [];
+          const connJid = options.dispatcher.getConnectedBotJid?.();
+          const ownerJid = options.dispatcher.getOwnerJid?.();
+          if (connJid) notifyTargets.push(connJid);
+          if (ownerJid && !notifyTargets.includes(ownerJid)) notifyTargets.push(ownerJid);
+          for (const targetJid of notifyTargets) {
+            if (targetJid === deliveredOrder.customerJid) continue;
+            const ownerSummary = [
+              `🔑 *DRIPCLIENT KEY DELIVERED*`,
+              `🧾 *Order:* ${deliveredOrder.id}`,
+              `👤 *Customer:* ${deliveredOrder.customerName} (+${deliveredOrder.customerNumber})`,
+              `🛍️ *Panel:* ${deliveredOrder.productName}${deliveredOrder.packageDays ? ` (${deliveredOrder.packageDays})` : ''}`,
+              `🔑 *Key:* \`${dripRes.primaryKey}\``,
+              dripRes.balance !== undefined ? `💵 *DripClient Balance:* $${dripRes.balance}` : '',
+              sent
+                ? `📲 *WhatsApp Delivery:* Sent to customer ✅`
+                : `⚠️ *WhatsApp Delivery:* Failed / Bot offline — please send key manually`,
+            ]
+              .filter(Boolean)
+              .join('\n');
+            await options.dispatcher.sendMessage(targetJid, ownerSummary).catch(() => false);
+          }
+        }
+
+        return {
+          success: true,
+          order: deliveredOrder,
+          message: `Order ${deliveredOrder.id} approved & DripClient key (${dripRes.primaryKey}) ${sent ? 'sent to customer on WhatsApp!' : 'generated (save/send manually if bot offline).'}`,
+        };
+      } catch (dripErr: any) {
+        const statusCode = Number(dripErr?.statusCode || 500);
+        const safeErrMsg = String(dripErr?.message || 'DripClient key generation failed');
+        const errState = getAutoOrderState(safeTenant);
+        const errIdx = errState.orders.findIndex((o) => o.id === orderId);
+        if (errIdx >= 0) {
+          const failedOrder = errState.orders[errIdx];
+          failedOrder.status = 'DELIVERY_FAILED';
+          failedOrder.processingStage = 'FAILED';
+          failedOrder.statusReason = safeErrMsg;
+          failedOrder.delivery = {
+            ...failedOrder.delivery!,
+            provider: 'DRIPCLIENT',
+            success: false,
+            errorMessage: safeErrMsg,
+            errorCode: statusCode,
+            rawResponse: dripErr?.rawResponse,
+          };
+          failedOrder.updatedAt = new Date().toISOString();
+          appendApiError(errState, endpoint, statusCode, safeErrMsg, failedOrder.id);
+          appendAuditLog(
+            errState,
+            options.actor || 'auto_delivery_engine',
+            'DRIPCLIENT_DELIVERY_FAILED',
+            `DripClient key generation failed (HTTP ${statusCode}): ${safeErrMsg}`,
+            failedOrder.id
+          );
+          saveAutoOrderState(errState);
+
+          if (options.dispatcher) {
+            const ownerJid = options.dispatcher.getConnectedBotJid?.() || options.dispatcher.getOwnerJid?.();
+            if (ownerJid) {
+              await options.dispatcher
+                .sendMessage(
+                  ownerJid,
+                  [
+                    `⚠️ *DRIPCLIENT KEY GENERATION FAILED*`,
+                    `🧾 *Order ID:* ${failedOrder.id}`,
+                    `👤 *Customer:* ${failedOrder.customerName} (+${failedOrder.customerNumber})`,
+                    `🛍️ *Panel:* ${failedOrder.productName}${failedOrder.packageDays ? ` (${failedOrder.packageDays})` : ''}`,
+                    `❌ *Error (HTTP ${statusCode}):* ${safeErrMsg}`,
+                    ``,
+                    `👉 DripClient Balance/Stock පරීක්ෂා කර Dashboard → *Auto Orders* වෙතින් *Retry* ඔබන්න.`,
+                  ].join('\n')
+                )
+                .catch(() => false);
+            }
+            if (failedOrder.customerJid && failedOrder.customerJid !== ownerJid) {
+              await options.dispatcher
+                .sendMessage(
+                  failedOrder.customerJid,
+                  `✅ *ඔබගේ ගෙවීම තහවුරු වී ඇත!*\n🧾 *Order ID:* ${failedOrder.id}\n\n⏳ ඔබගේ *${failedOrder.productName}* Key එක ලබා ගැනීමේදී තාවකාලික ප්‍රමාදයක් ඇති විය. අපගේ Admin වෙත දැනුම් දී ඇති අතර සුළු මොහොතකින් ඔබට Key එක එවනු ඇත. 🙏`
+                )
+                .catch(() => false);
+            }
+          }
+
+          return { success: false, order: failedOrder, message: safeErrMsg };
+        }
+        return { success: false, order: null, message: safeErrMsg };
+      }
+    }
+
     if (order.deliveryAction === 'MANUAL') {
-      order.statusReason = 'Payment verified — Manual fulfillment product (no FFGlory API mapping).';
+      order.statusReason = 'Payment verified — Manual fulfillment product (no API delivery mapping).';
       order.updatedAt = new Date().toISOString();
       saveAutoOrderState(state);
       return {
@@ -3770,11 +4099,12 @@ export async function processGatewayPaymentForAutoOrders(
       };
     }
 
-    // 5B. Trigger FFGlory Automatic Delivery if mapped & enabled
+    // 5B. Trigger Automatic Delivery (DripClient Key or FFGlory)
     if (
-      matchedOrder.deliveryAction !== 'MANUAL' &&
-      state.settings.autoDeliverOnVerifiedPayment &&
-      state.settings.ffgloryEnabled
+      matchedOrder.deliveryAction === 'DRIPCLIENT_KEY' ||
+      (matchedOrder.deliveryAction !== 'MANUAL' &&
+        state.settings.autoDeliverOnVerifiedPayment &&
+        state.settings.ffgloryEnabled)
     ) {
       const deliveryResult = await executeAutoOrderDelivery(safeTenant, matchedOrder.id, {
         actor: options.verifiedBy === 'TEST_SIMULATOR' ? 'admin_test_simulator' : 'auto_payment_webhook',
@@ -3786,6 +4116,32 @@ export async function processGatewayPaymentForAutoOrders(
         order: deliveryResult.order || matchedOrder,
         message: deliveryResult.message,
       };
+    }
+
+    if (
+      matchedOrder.serviceType !== 'GUILD_SERVICE' &&
+      state.settings.autoDeliverOnVerifiedPayment &&
+      isAuthorizedAdminTenant(safeTenant)
+    ) {
+      const resolvedDrip = await resolveDripClientVariantForOrder(safeTenant, {
+        productId: matchedOrder.productId,
+        productName: matchedOrder.productName,
+        packageId: matchedOrder.packageId,
+        packageDays: matchedOrder.packageDays,
+        fetchLiveIfMissing: true,
+      });
+      if (resolvedDrip?.variantId) {
+        const deliveryResult = await executeAutoOrderDelivery(safeTenant, matchedOrder.id, {
+          actor: options.verifiedBy === 'TEST_SIMULATOR' ? 'admin_test_simulator' : 'auto_payment_webhook',
+          isAdminSimulation: options.verifiedBy === 'TEST_SIMULATOR',
+          dispatcher,
+        });
+        return {
+          outcome: deliveryResult.success ? 'VERIFIED_AND_DELIVERED' : 'VERIFIED_PENDING_DELIVERY',
+          order: deliveryResult.order || matchedOrder,
+          message: deliveryResult.message,
+        };
+      }
     }
 
     return {
@@ -3889,6 +4245,27 @@ export async function adminApproveOrderPayment(
       order,
       message: `Order ${order.id} approved! Sent Phase 5 Interactive Guild Configuration Card to customer.`,
     };
+  }
+
+  try {
+    updateBusinessPayOrderStatus(tenantId, order.id, 'paid');
+  } catch {}
+
+  if (order.deliveryAction === 'DRIPCLIENT_KEY') {
+    return executeAutoOrderDelivery(tenantId, order.id, { actor, dispatcher });
+  }
+
+  if (order.serviceType !== 'GUILD_SERVICE' && order.deliveryAction === 'MANUAL' && isAuthorizedAdminTenant(tenantId)) {
+    const resolvedDrip = await resolveDripClientVariantForOrder(tenantId, {
+      productId: order.productId,
+      productName: order.productName,
+      packageId: order.packageId,
+      packageDays: order.packageDays,
+      fetchLiveIfMissing: true,
+    });
+    if (resolvedDrip?.variantId) {
+      return executeAutoOrderDelivery(tenantId, order.id, { actor, dispatcher });
+    }
   }
 
   if (order.deliveryAction !== 'MANUAL' && state.settings.ffgloryEnabled) {

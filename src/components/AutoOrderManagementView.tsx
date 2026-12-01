@@ -51,7 +51,7 @@ export type AutoOrderStatus =
   | 'MANUAL_REVIEW'
   | 'CANCELLED';
 
-type DeliveryActionType = 'COUPON' | 'CLAN_GROUP' | 'MANUAL';
+type DeliveryActionType = 'COUPON' | 'CLAN_GROUP' | 'DRIPCLIENT_KEY' | 'MANUAL';
 type OperatingMode = 'TEST' | 'LIVE';
 type GuildBotQuantity = 4 | 8 | 12 | 16;
 
@@ -209,6 +209,12 @@ interface AutoOrder {
     botCount?: number;
     region?: string;
     clanId?: string;
+    licenseKey?: string;
+    licenseKeys?: string[];
+    dripOrderId?: string;
+    dripVariantId?: number;
+    dripExpiresAt?: string;
+    remainingBalance?: string;
     rawResponse?: any;
     errorMessage?: string;
     errorCode?: number;
@@ -418,16 +424,27 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
   onToast,
   initialSubTab,
 }) => {
-  const { user } = useApp();
+  const { user, isAdmin } = useApp();
   const isMasterGloryAdmin = Boolean(
     user?.email && user.email.trim().toLowerCase() === 'sawrikasuraj759@gmail.com'
   );
-  const [subTab, setSubTab] = useState<AutoOrderSubTab>(initialSubTab || 'orders');
+  const [subTab, setSubTab] = useState<AutoOrderSubTab>(
+    initialSubTab && (isMasterGloryAdmin || initialSubTab === 'orders') ? initialSubTab : 'orders'
+  );
   useEffect(() => {
     if (initialSubTab) {
-      setSubTab(initialSubTab);
+      if (!isMasterGloryAdmin && !['orders', 'receipts', 'customers'].includes(initialSubTab)) {
+        setSubTab('orders');
+      } else {
+        setSubTab(initialSubTab);
+      }
     }
-  }, [initialSubTab]);
+  }, [initialSubTab, isMasterGloryAdmin]);
+  useEffect(() => {
+    if (!isMasterGloryAdmin && !['orders', 'receipts', 'customers'].includes(subTab)) {
+      setSubTab('orders');
+    }
+  }, [isMasterGloryAdmin, subTab]);
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -548,7 +565,7 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
 
   const fetchDashboard = useCallback(
     async (silent = false, force = false) => {
-      if (!isMasterGloryAdmin) {
+      if (!isAdmin) {
         setLoading(false);
         setRefreshing(false);
         return;
@@ -604,18 +621,18 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
         setRefreshing(false);
       }
     },
-    [headersWithTenant, settingsSynced, mappingProductId, isMasterGloryAdmin]
+    [headersWithTenant, settingsSynced, mappingProductId, isAdmin]
   );
 
   useEffect(() => {
-    if (!isMasterGloryAdmin) {
+    if (!isAdmin) {
       setLoading(false);
       return;
     }
     fetchDashboard(true, false);
     const timer = setInterval(() => fetchDashboard(true, false), 15000);
     return () => clearInterval(timer);
-  }, [fetchDashboard, isMasterGloryAdmin]);
+  }, [fetchDashboard, isAdmin]);
 
   const filteredOrders = useMemo(() => {
     const list = data?.orders || [];
@@ -1240,13 +1257,13 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
     ];
   }, [data?.settings?.cachedPricing]);
 
-  if (!isMasterGloryAdmin) {
+  if (!isAdmin) {
     return (
       <div className="rounded-2xl bg-[#0d1424] border border-amber-500/40 p-8 text-center space-y-3">
         <Shield className="w-8 h-8 text-amber-400 mx-auto" />
-        <h3 className="text-base font-bold text-white">Glory Bot &amp; FFGlory API Console Locked</h3>
+        <h3 className="text-base font-bold text-white">Auto Order Console Restricted</h3>
         <p className="text-xs text-slate-400 max-w-md mx-auto">
-          The FFGlory API &amp; Glory Bot Auto-Order system is strictly restricted to Master Admin (<span className="font-mono text-amber-300">sawrikasuraj759@gmail.com</span>).
+          Order verification and automated key delivery controls require an authorized Admin account.
         </p>
       </div>
     );
@@ -1256,7 +1273,7 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
     return (
       <div className="rounded-2xl bg-[#0d1424] border border-slate-800 p-8 text-center space-y-3">
         <RefreshCw className="w-6 h-6 text-cyan-400 animate-spin mx-auto" />
-        <p className="text-sm text-slate-400">Loading Auto Order Management &amp; FFGlory API Console...</p>
+        <p className="text-sm text-slate-400">Loading Auto Order Management &amp; Delivery Console...</p>
       </div>
     );
   }
@@ -1274,17 +1291,30 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
             <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
               Auto Order Management
             </h2>
-            <span className="text-xs font-mono text-slate-500">·</span>
-            <span
-              className={`text-xs font-mono font-semibold ${
-                isLive ? 'text-emerald-400' : 'text-amber-400'
-              }`}
-            >
-              {isLive ? 'LIVE MODE (FFGlory API)' : 'TEST MODE (Safe Simulation)'}
-            </span>
+            {isMasterGloryAdmin ? (
+              <>
+                <span className="text-xs font-mono text-slate-500">·</span>
+                <span
+                  className={`text-xs font-mono font-semibold ${
+                    isLive ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  {isLive ? 'LIVE MODE (FFGlory + DripClient)' : 'TEST MODE (Safe Simulation)'}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-xs font-mono text-slate-500">·</span>
+                <span className="text-xs font-mono font-semibold text-emerald-400">
+                  DRIPCLIENT AUTO KEY DELIVERY
+                </span>
+              </>
+            )}
           </div>
           <p className="text-xs text-slate-400">
-            Automated WhatsApp ordering, YASHI HALLS Pay verification, and instant FFGlory Panel API delivery.
+            {isMasterGloryAdmin
+              ? 'Automated WhatsApp ordering, YASHI HALLS Pay verification, DripClient key generation, and FFGlory Panel API delivery.'
+              : 'Customer WhatsApp ordering, payment confirmation, and automatic DripClient license key delivery.'}
           </p>
           <div className="flex items-center gap-3 text-[11px] text-slate-400 font-mono pt-0.5 flex-wrap">
             <span>
@@ -1293,58 +1323,66 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
                 {data?.botOnline ? 'Online' : 'Offline'}
               </strong>
             </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              FFGlory API:{' '}
-              <strong
-                className={
-                  stats?.apiConnectionStatus === 'CONNECTED'
-                    ? 'text-emerald-400'
-                    : stats?.apiConnectionStatus === 'ERROR'
-                    ? 'text-rose-400'
-                    : 'text-slate-300'
-                }
-              >
-                {stats?.apiConnectionStatus || 'UNCONFIGURED'}
-              </strong>
-            </span>
-            {settings?.cachedBalance?.username && (
+            {isMasterGloryAdmin && (
               <>
                 <span aria-hidden="true">·</span>
                 <span>
-                  Account: <strong className="text-cyan-300">{settings.cachedBalance.username}</strong>
+                  FFGlory API:{' '}
+                  <strong
+                    className={
+                      stats?.apiConnectionStatus === 'CONNECTED'
+                        ? 'text-emerald-400'
+                        : stats?.apiConnectionStatus === 'ERROR'
+                        ? 'text-rose-400'
+                        : 'text-slate-300'
+                    }
+                  >
+                    {stats?.apiConnectionStatus || 'UNCONFIGURED'}
+                  </strong>
                 </span>
+                {settings?.cachedBalance?.username && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Account: <strong className="text-cyan-300">{settings.cachedBalance.username}</strong>
+                    </span>
+                  </>
+                )}
               </>
             )}
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playClick();
-              setSubTab('guild');
-            }}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              subTab === 'guild'
-                ? 'bg-purple-600 border-purple-400 text-white'
-                : 'bg-purple-950/60 hover:bg-purple-900/70 border-purple-500/40 text-purple-200'
-            }`}
-          >
-            <Shield className="w-3.5 h-3.5 text-purple-300" />
-            <span>Glory Bot Prices</span>
-          </button>
+          {isMasterGloryAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playClick();
+                  setSubTab('guild');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  subTab === 'guild'
+                    ? 'bg-purple-600 border-purple-400 text-white'
+                    : 'bg-purple-950/60 hover:bg-purple-900/70 border-purple-500/40 text-purple-200'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5 text-purple-300" />
+                <span>Glory Bot Prices</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleCheckBalance}
-            disabled={checkingBalance}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            <Coins className="w-3.5 h-3.5 text-amber-400" />
-            <span>{checkingBalance ? 'Syncing...' : 'Sync Balance'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleCheckBalance}
+                disabled={checkingBalance}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <Coins className="w-3.5 h-3.5 text-amber-400" />
+                <span>{checkingBalance ? 'Syncing...' : 'Sync Balance'}</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1358,8 +1396,8 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
         </div>
       </div>
 
-      {/* Sub-Navigation Segmented Control (pinned right below header for instant mobile access) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-xl bg-[#0a101d] border border-slate-800">
+      {/* Sub-Navigation Segmented Control */}
+      <div className={`grid gap-1.5 p-1.5 rounded-xl bg-[#0a101d] border border-slate-800 ${isMasterGloryAdmin ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
         <button
           type="button"
           onClick={() => {
@@ -1376,21 +1414,23 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
           <span>Orders ({data?.orders?.length || 0})</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundFX.playClick();
-            setSubTab('guild');
-          }}
-          className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-            subTab === 'guild'
-              ? 'bg-purple-950/70 text-purple-200 border border-purple-500/50'
-              : 'text-slate-400 hover:text-purple-200'
-          }`}
-        >
-          <Shield className="w-3.5 h-3.5 shrink-0 text-purple-400" />
-          <span>Guild Pricing &amp; Pay</span>
-        </button>
+        {isMasterGloryAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playClick();
+              setSubTab('guild');
+            }}
+            className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'guild'
+                ? 'bg-purple-950/70 text-purple-200 border border-purple-500/50'
+                : 'text-slate-400 hover:text-purple-200'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 shrink-0 text-purple-400" />
+            <span>Guild Pricing &amp; Pay</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -1408,21 +1448,23 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
           <span>Receipts ({data?.receiptHistory?.length || 0})</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundFX.playClick();
-            setSubTab('glory');
-          }}
-          className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-            subTab === 'glory'
-              ? 'bg-purple-950/70 text-purple-200 border border-purple-500/50'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Trophy className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-          <span>Live Glory ({launchedGuildOrders.length})</span>
-        </button>
+        {isMasterGloryAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playClick();
+              setSubTab('glory');
+            }}
+            className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'glory'
+                ? 'bg-purple-950/70 text-purple-200 border border-purple-500/50'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <span>Live Glory ({launchedGuildOrders.length})</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -1440,60 +1482,64 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
           <span>Customers ({data?.customerHistory?.length || 0})</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundFX.playClick();
-            setSubTab('mapping');
-          }}
-          className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-            subTab === 'mapping'
-              ? 'bg-slate-800 text-white border border-slate-700'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Flame className="w-3.5 h-3.5 shrink-0" />
-          <span>Product Mapping ({data?.mappings?.length || 0})</span>
-        </button>
+        {isMasterGloryAdmin && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                setSubTab('mapping');
+              }}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'mapping'
+                  ? 'bg-slate-800 text-white border border-slate-700'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 shrink-0" />
+              <span>Product Mapping ({data?.mappings?.length || 0})</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundFX.playClick();
-            setSubTab('ffglory');
-            if (!liveData && settings?.hasApiKey && settings?.hasMasterKey) {
-              void handleFetchLiveFFGloryData(false);
-            }
-          }}
-          className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-            subTab === 'ffglory'
-              ? 'bg-slate-800 text-white border border-slate-700'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Server className="w-3.5 h-3.5 shrink-0" />
-          <span>FFGlory Panel</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                setSubTab('ffglory');
+                if (!liveData && settings?.hasApiKey && settings?.hasMasterKey) {
+                  void handleFetchLiveFFGloryData(false);
+                }
+              }}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'ffglory'
+                  ? 'bg-slate-800 text-white border border-slate-700'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Server className="w-3.5 h-3.5 shrink-0" />
+              <span>FFGlory Panel</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            soundFX.playClick();
-            setSubTab('settings');
-          }}
-          className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-            subTab === 'settings'
-              ? 'bg-slate-800 text-white border border-slate-700'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
-          <span>API Settings &amp; Test</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                setSubTab('settings');
+              }}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'settings'
+                  ? 'bg-slate-800 text-white border border-slate-700'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>API Settings &amp; Test</span>
+            </button>
+          </>
+        )}
       </div>
 
-      {/* LIVE FFGLORY CREDITS & ACCOUNT TELEMETRY BAR (OR 1-STEP QUICK CONNECT) */}
-      {settings?.hasApiKey && settings?.hasMasterKey ? (
+      {/* LIVE FFGLORY CREDITS & ACCOUNT TELEMETRY BAR (MASTER GLORY ADMIN ONLY) */}
+      {isMasterGloryAdmin && (settings?.hasApiKey && settings?.hasMasterKey ? (
         <div className="rounded-2xl bg-[#0b1322] border border-cyan-500/30 p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -1624,10 +1670,10 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
             </button>
           </div>
         </form>
-      )}
+      ))}
 
-      {/* KPI Metrics Grid (All 9 Required Metrics with Tabular Numerals) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {/* KPI Metrics Grid */}
+      <div className={`grid grid-cols-2 sm:grid-cols-3 gap-3 ${isMasterGloryAdmin ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
         <div className="rounded-xl bg-[#0d1424] border border-slate-800 p-3.5">
           <div className="text-[11px] text-slate-400 font-medium">Total Orders</div>
           <div className="text-xl font-bold font-mono tabular-nums text-white mt-1">
@@ -1670,41 +1716,45 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#0d1424] border border-slate-800 p-3.5">
-          <div className="text-[11px] text-slate-400 font-medium">FFGlory Basic Credits</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-sky-400 mt-1">
-            {stats?.basicCredits !== null && stats?.basicCredits !== undefined ? stats.basicCredits : '—'}
-          </div>
-        </div>
+        {isMasterGloryAdmin && (
+          <>
+            <div className="rounded-xl bg-[#0d1424] border border-slate-800 p-3.5">
+              <div className="text-[11px] text-slate-400 font-medium">FFGlory Basic Credits</div>
+              <div className="text-xl font-bold font-mono tabular-nums text-sky-400 mt-1">
+                {stats?.basicCredits !== null && stats?.basicCredits !== undefined ? stats.basicCredits : '—'}
+              </div>
+            </div>
 
-        <div className="rounded-xl bg-[#0d1424] border border-slate-800 p-3.5">
-          <div className="text-[11px] text-slate-400 font-medium">FFGlory Premium Credits</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-amber-300 mt-1">
-            {stats?.premiumCredits !== null && stats?.premiumCredits !== undefined ? stats.premiumCredits : '—'}
-          </div>
-        </div>
+            <div className="rounded-xl bg-[#0d1424] border border-slate-800 p-3.5">
+              <div className="text-[11px] text-slate-400 font-medium">FFGlory Premium Credits</div>
+              <div className="text-xl font-bold font-mono tabular-nums text-amber-300 mt-1">
+                {stats?.premiumCredits !== null && stats?.premiumCredits !== undefined ? stats.premiumCredits : '—'}
+              </div>
+            </div>
 
-        <div className="rounded-xl bg-[#0d1424] border border-slate-800 p-3.5">
-          <div className="text-[11px] text-slate-400 font-medium">API Connection</div>
-          <div className="flex items-center gap-1.5 mt-1.5 text-sm font-mono font-bold">
-            {stats?.apiConnectionStatus === 'CONNECTED' ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="text-emerald-400">Connected</span>
-              </>
-            ) : stats?.apiConnectionStatus === 'ERROR' ? (
-              <>
-                <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                <span className="text-rose-400">Error</span>
-              </>
-            ) : (
-              <>
-                <Clock className="w-4 h-4 text-slate-400 shrink-0" />
-                <span className="text-slate-300">Not Set</span>
-              </>
-            )}
-          </div>
-        </div>
+            <div className="rounded-xl bg-[#0d1424] border border-slate-800 p-3.5">
+              <div className="text-[11px] text-slate-400 font-medium">API Connection</div>
+              <div className="flex items-center gap-1.5 mt-1.5 text-sm font-mono font-bold">
+                {stats?.apiConnectionStatus === 'CONNECTED' ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-emerald-400">Connected</span>
+                  </>
+                ) : stats?.apiConnectionStatus === 'ERROR' ? (
+                  <>
+                    <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span className="text-rose-400">Error</span>
+                  </>
+                ) : (
+                  <>
+                    <Clock className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="text-slate-300">Not Set</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Sub-navigation moved directly beneath the header bar */}
@@ -1745,16 +1795,18 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
             <div className="p-10 text-center space-y-3">
               <p className="text-sm font-medium text-slate-300">No orders match the current filter.</p>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Orders placed via your WhatsApp Business Bot appear here automatically with live payment matching and FFGlory delivery status.
+                Orders placed via your WhatsApp Business Bot appear here automatically with live payment matching and automated key delivery status.
               </p>
-              <button
-                type="button"
-                onClick={() => setSubTab('settings')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold cursor-pointer"
-              >
-                <FlaskConical className="w-3.5 h-3.5" />
-                <span>Run Test Mode Simulation</span>
-              </button>
+              {isMasterGloryAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('settings')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  <FlaskConical className="w-3.5 h-3.5" />
+                  <span>Run Test Mode Simulation</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1814,6 +1866,11 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
                             {order.delivery?.couponCode ? ` · ${order.delivery.couponCode}` : ''}
                             {order.delivery?.groupId ? ` · Grp ${order.delivery.groupId}` : ''}
                           </div>
+                          {order.delivery?.licenseKey && (
+                            <div className="text-[11px] font-mono text-emerald-300 font-semibold truncate max-w-[220px] mt-0.5">
+                              🔑 {order.delivery.licenseKey}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-3 px-4 text-right font-mono tabular-nums">
@@ -3661,12 +3718,51 @@ export const AutoOrderManagementView: React.FC<AutoOrderManagementViewProps> = (
               <div className="p-3.5 rounded-xl bg-[#080d18] border border-slate-800 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-white">
-                    FFGlory Delivery Result ({selectedOrder.delivery.endpoint})
+                    {selectedOrder.delivery.provider === 'DRIPCLIENT' || selectedOrder.deliveryAction === 'DRIPCLIENT_KEY'
+                      ? 'DripClient Key Delivery Result'
+                      : 'FFGlory Delivery Result'}{' '}
+                    ({selectedOrder.delivery.endpoint})
                   </span>
                   <span className="font-mono text-[11px] text-slate-400">
                     Attempt #{selectedOrder.delivery.attemptCount}
                   </span>
                 </div>
+
+                {selectedOrder.delivery.licenseKey && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-800/50">
+                      <span className="font-mono font-bold text-emerald-300 break-all">
+                        🔑 License Key: {selectedOrder.delivery.licenseKey}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(
+                            selectedOrder.delivery!.licenseKeys?.length
+                              ? selectedOrder.delivery!.licenseKeys.join('\n')
+                              : selectedOrder.delivery!.licenseKey!
+                          );
+                          onToast('License key copied!', 'success');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-white shrink-0 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Key</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
+                      {selectedOrder.delivery.dripOrderId && (
+                        <span>Order ID: <strong className="text-slate-200">{selectedOrder.delivery.dripOrderId}</strong></span>
+                      )}
+                      {selectedOrder.delivery.dripExpiresAt && (
+                        <span>Expires: <strong className="text-slate-200">{selectedOrder.delivery.dripExpiresAt}</strong></span>
+                      )}
+                      {selectedOrder.delivery.remainingBalance && (
+                        <span>Balance: <strong className="text-emerald-300">${selectedOrder.delivery.remainingBalance}</strong></span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {selectedOrder.delivery.couponCode && (
                   <div className="flex items-center justify-between p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-800/50">

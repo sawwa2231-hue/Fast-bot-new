@@ -1143,12 +1143,68 @@ async function startServer() {
     }
   });
 
+  const getBizActor = (req: Request): string => {
+    const principal = (req as any).authPrincipal as AuthenticatedPrincipal | undefined;
+    if (principal?.email) return principal.email;
+    const raw = req.headers['x-user-id'] || req.query.userId || req.body?.userId;
+    return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 64) : 'admin';
+  };
+
   app.get('/api/business/pay/status', requireAuthenticatedUser, requireBusinessTier, (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const reqOrigin = extractPublicOrigin(req);
       if (reqOrigin) setBusinessPayOrigin(tenantId, reqOrigin);
       const state = getBusinessPayState(tenantId);
+      const autoState = getAutoOrderState(tenantId);
+      const autoOrderById = new Map(autoState.orders.map((ao) => [ao.id, ao]));
+      const mergedMap = new Map<string, any>();
+
+      for (const ord of state.orders) {
+        const ao = autoOrderById.get(ord.id);
+        mergedMap.set(ord.id, {
+          ...ord,
+          autoStatus: ao?.status,
+          deliveryAction: ao?.deliveryAction,
+          licenseKey: ao?.delivery?.licenseKey,
+          errorMessage: ao?.delivery?.errorMessage || ao?.statusReason,
+        });
+      }
+
+      for (const ao of autoState.orders) {
+        if (!mergedMap.has(ao.id)) {
+          const mappedStatus: 'pending_payment' | 'paid' | 'cancelled' =
+            ao.status === 'DELIVERED' || ao.status === 'PAYMENT_VERIFIED' || ao.status === 'WAITING_DELIVERY'
+              ? 'paid'
+              : ao.status === 'CANCELLED'
+              ? 'cancelled'
+              : 'pending_payment';
+          mergedMap.set(ao.id, {
+            id: ao.id,
+            customerJid: ao.customerJid,
+            customerNumber: ao.customerNumber,
+            productId: ao.productId,
+            productName: ao.productName,
+            packageDays: ao.packageDays,
+            priceDisplay: ao.priceDisplay,
+            amountLkr: ao.amountLkr,
+            status: mappedStatus,
+            matchedRef: ao.payment?.transactionId,
+            matchedBank: ao.payment?.bank,
+            createdAt: ao.createdAt,
+            paidAt: ao.payment?.paidAt,
+            autoStatus: ao.status,
+            deliveryAction: ao.deliveryAction,
+            licenseKey: ao.delivery?.licenseKey,
+            errorMessage: ao.delivery?.errorMessage || ao.statusReason,
+          });
+        }
+      }
+
+      const mergedOrders = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+
       const apkInfo = getApkBinaryInfo();
       const linkKey = buildBotLinkKey(tenantId, reqOrigin);
       const totalPaidLkr = state.events
@@ -1159,12 +1215,13 @@ async function startServer() {
         success: true,
         data: {
           ...state,
+          orders: mergedOrders,
           linkKey,
           apk: apkInfo,
           stats: {
             totalPaidLkr,
             matchedCount: state.events.filter((ev) => ev.status === 'matched').length,
-            pendingOrdersCount: state.orders.filter((o) => o.status === 'pending_payment').length,
+            pendingOrdersCount: mergedOrders.filter((o) => o.status === 'pending_payment').length,
             activeDevicesCount: state.devices.filter((d) => Date.now() - new Date(d.lastSeenAt).getTime() < 1000 * 60 * 15).length,
           },
         },
@@ -1215,29 +1272,94 @@ async function startServer() {
   app.post('/api/business/pay/orders/:id/status', requireAuthenticatedUser, requireBusinessTier, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
+      const actor = getBizActor(req);
       const status = req.body?.status;
       if (status !== 'pending_payment' && status !== 'paid' && status !== 'cancelled') {
         return res.status(400).json({ success: false, message: 'Invalid order status' });
       }
-      const order = updateBusinessPayOrderStatus(tenantId, req.params.id, status);
-      if (!order) {
+
+      const payState = getBusinessPayState(tenantId);
+      const payOrderExisting = payState.orders.find((o) => o.id === req.params.id);
+      const autoState = getAutoOrderState(tenantId);
+      const autoOrderExisting = autoState.orders.find((o) => o.id === req.params.id);
+
+      if (!payOrderExisting && !autoOrderExisting) {
         return res.status(404).json({ success: false, message: 'Order not found' });
       }
+
       if (status === 'paid') {
-        const engine = getBotEngine(tenantId);
-        if (engine.sock && engine.state.isOnline && order.customerJid) {
-          const msgText = [
-            `✅ *PAYMENT CONFIRMED BY OWNER*`,
-            `🧾 *Order ID:* ${order.id}`,
-            `🛍️ *Product:* ${order.productName}${order.packageDays ? ` (${order.packageDays})` : ''}`,
-            `💰 *Amount:* ${order.priceDisplay}`,
-            ``,
-            `ඔබගේ Order එක තහවුරු වී ඇත. Thank you! 🙏`,
-          ].join('\n');
-          await engine.sock.sendMessage(order.customerJid, { text: msgText }).catch(() => {});
+        if (payOrderExisting && !autoOrderExisting) {
+          createAutoOrder(tenantId, {
+            orderId: payOrderExisting.id,
+            customerJid: payOrderExisting.customerJid,
+            customerNumber: payOrderExisting.customerNumber,
+            customerName: payOrderExisting.customerNumber,
+            productId: payOrderExisting.productId,
+            productName: payOrderExisting.productName,
+            packageDays: payOrderExisting.packageDays,
+            priceDisplay: payOrderExisting.priceDisplay,
+            amountLkr: payOrderExisting.amountLkr,
+          });
         }
+
+        const engine = getBotEngine(tenantId);
+        const approveRes = await adminApproveOrderPayment(
+          tenantId,
+          req.params.id,
+          actor,
+          engine.getAutoOrderWhatsAppDispatcher()
+        );
+
+        const delivered = approveRes.order?.status === 'DELIVERED';
+        const isManual = approveRes.order?.deliveryAction === 'MANUAL';
+
+        if ((approveRes.success && (delivered || isManual)) || !approveRes.order) {
+          updateBusinessPayOrderStatus(tenantId, req.params.id, 'paid');
+        }
+
+        if (isManual && approveRes.success && engine.sock && engine.state.isOnline) {
+          const custJid = approveRes.order?.customerJid || payOrderExisting?.customerJid;
+          const prodName = approveRes.order?.productName || payOrderExisting?.productName || '';
+          const pkgDays = approveRes.order?.packageDays || payOrderExisting?.packageDays;
+          const priceDisp = approveRes.order?.priceDisplay || payOrderExisting?.priceDisplay || '';
+          if (custJid) {
+            const msgText = [
+              `✅ *PAYMENT CONFIRMED BY OWNER*`,
+              `🧾 *Order ID:* ${req.params.id}`,
+              `🛍️ *Product:* ${prodName}${pkgDays ? ` (${pkgDays})` : ''}`,
+              `💰 *Amount:* ${priceDisp}`,
+              ``,
+              `ඔබගේ Order එක තහවුරු වී ඇත. Thank you! 🙏`,
+            ].join('\n');
+            await engine.sock.sendMessage(custJid, { text: msgText }).catch(() => {});
+          }
+        }
+
+        const updatedPayOrder = getBusinessPayState(tenantId).orders.find((o) => o.id === req.params.id);
+        return res.status(approveRes.success ? 200 : 400).json({
+          success: approveRes.success,
+          message: approveRes.message,
+          data: {
+            ...(updatedPayOrder || payOrderExisting || { id: req.params.id }),
+            status: delivered || isManual ? 'paid' : 'pending_payment',
+            autoStatus: approveRes.order?.status,
+            deliveryAction: approveRes.order?.deliveryAction,
+            licenseKey: approveRes.order?.delivery?.licenseKey,
+            autoOrder: approveRes.order,
+          },
+        });
       }
-      res.json({ success: true, data: order });
+
+      if (status === 'cancelled' && autoOrderExisting) {
+        adminRejectOrCancelOrder(tenantId, req.params.id, actor, 'CANCEL', 'Cancelled from Pay Panel');
+      }
+
+      const updated = updateBusinessPayOrderStatus(tenantId, req.params.id, status);
+      res.json({
+        success: true,
+        message: `Order ${req.params.id} updated to ${status.toUpperCase()}.`,
+        data: updated || { id: req.params.id, status },
+      });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to update order status' });
     }
@@ -1390,28 +1512,50 @@ async function startServer() {
     }
   });
 
-  // --- AUTO ORDER MANAGEMENT & FFGLORY API DELIVERY ROUTES (MASTER ADMIN ONLY) ---
-  app.use('/api/auto-orders', requireAuthenticatedUser, requireBusinessTier, requireMasterGloryAdmin);
-
-  const getBizActor = (req: Request): string => {
-    const principal = (req as any).authPrincipal as AuthenticatedPrincipal | undefined;
-    if (principal?.email) return principal.email;
-    const raw = req.headers['x-user-id'] || req.query.userId || req.body?.userId;
-    return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 64) : 'admin';
-  };
+  // --- AUTO ORDER MANAGEMENT (AUTHORIZED ADMINS) & FFGLORY CONSOLE (MASTER ADMIN ONLY) ---
+  app.use('/api/auto-orders', requireAuthenticatedUser, requireBusinessTier, requireAuthorizedAdmin);
 
   app.get('/api/auto-orders/dashboard', async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
+      const principal = (req as any).authPrincipal as AuthenticatedPrincipal | undefined;
+      const isMasterGlory = Boolean(principal?.email && isMasterGloryAdminEmail(principal.email));
       const forceRefresh = req.query.force === 'true';
-      await ensureFreshFFGloryData(tenantId, { force: forceRefresh });
+      if (isMasterGlory) {
+        await ensureFreshFFGloryData(tenantId, { force: forceRefresh });
+      }
       const summary = getAutoOrderDashboardSummary(tenantId);
       const store = getBusinessStore(tenantId);
       const engine = getBotEngine(tenantId);
+      const sanitizedSummary = isMasterGlory
+        ? summary
+        : {
+            ...summary,
+            stats: {
+              ...summary.stats,
+              basicCredits: null,
+              premiumCredits: null,
+              maxGroups: null,
+              activeGroupsCount: null,
+            },
+            settings: {
+              ...summary.settings,
+              ffgloryEnabled: false,
+              hasApiKey: false,
+              apiKeyMasked: '',
+              apiKeySource: 'none' as const,
+              hasMasterKey: false,
+              masterKeyMasked: '',
+              masterKeySource: 'none' as const,
+              cachedBalance: null,
+              cachedPricing: null,
+            },
+            mappings: [],
+          };
       res.json({
         success: true,
         data: {
-          ...summary,
+          ...sanitizedSummary,
           botOnline: Boolean(engine.state.isOnline),
           products: store.products.map((p) => ({
             id: p.id,
@@ -1429,7 +1573,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/settings', async (req: Request, res: Response) => {
+  app.post('/api/auto-orders/settings', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const actor = getBizActor(req);
@@ -1482,7 +1626,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/test-connection', async (req: Request, res: Response) => {
+  app.post('/api/auto-orders/test-connection', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const result = await refreshFFGloryBalance(tenantId);
@@ -1498,7 +1642,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auto-orders/balance', async (req: Request, res: Response) => {
+  app.get('/api/auto-orders/balance', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const result = await refreshFFGloryBalance(tenantId);
@@ -1512,7 +1656,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auto-orders/pricing', async (req: Request, res: Response) => {
+  app.get('/api/auto-orders/pricing', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const result = await refreshFFGloryPricing(tenantId);
@@ -1526,7 +1670,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auto-orders/ffglory/live-data', async (req: Request, res: Response) => {
+  app.get('/api/auto-orders/ffglory/live-data', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const includeNotifications = req.query.includeNotifications === 'true';
@@ -1577,7 +1721,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auto-orders/ffglory/group-card/:groupId', async (req: Request, res: Response) => {
+  app.get('/api/auto-orders/ffglory/group-card/:groupId', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const groupId = String(req.params.groupId || '').trim();
@@ -1603,7 +1747,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/ffglory/group-card/:groupId/send-whatsapp', async (req: Request, res: Response) => {
+  app.post('/api/auto-orders/ffglory/group-card/:groupId/send-whatsapp', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const groupId = String(req.params.groupId || '').trim();
@@ -1638,7 +1782,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/mappings', (req: Request, res: Response) => {
+  app.post('/api/auto-orders/mappings', requireMasterGloryAdmin, (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const actor = getBizActor(req);
@@ -1674,7 +1818,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/auto-orders/mappings', (req: Request, res: Response) => {
+  app.delete('/api/auto-orders/mappings', requireMasterGloryAdmin, (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const actor = getBizActor(req);
@@ -1750,7 +1894,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/simulate-test', async (req: Request, res: Response) => {
+  app.post('/api/auto-orders/simulate-test', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const state = getAutoOrderState(tenantId);
@@ -1837,7 +1981,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/guild-settings', (req: Request, res: Response) => {
+  app.post('/api/auto-orders/guild-settings', requireMasterGloryAdmin, (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const actor = getBizActor(req);
@@ -1878,7 +2022,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/orders/:id/live-glory', async (req: Request, res: Response) => {
+  app.post('/api/auto-orders/orders/:id/live-glory', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const result = await fetchOrderLiveGlory(tenantId, req.params.id, { force: true });
@@ -1888,7 +2032,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/orders/:id/send-guild-config', async (req: Request, res: Response) => {
+  app.post('/api/auto-orders/orders/:id/send-guild-config', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const state = getAutoOrderState(tenantId);
@@ -1906,7 +2050,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auto-orders/simulate-guild-flow', async (req: Request, res: Response) => {
+  app.post('/api/auto-orders/simulate-guild-flow', requireMasterGloryAdmin, async (req: Request, res: Response) => {
     try {
       const tenantId = getBizStoreTenantId(req);
       const state = getAutoOrderState(tenantId);
