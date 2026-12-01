@@ -18,6 +18,7 @@ import { BusinessDashboardView } from './components/BusinessDashboardView';
 import { SubscriptionPurchaseView } from './components/SubscriptionPurchaseView';
 import { DeploymentsView } from './components/DeploymentsView';
 import { BusinessBotView } from './components/BusinessBotView';
+import { SingleReplyBotView } from './components/SingleReplyBotView';
 import { TemplatesView } from './components/TemplatesView';
 import { SuggestView } from './components/SuggestView';
 import { AdminPanelView } from './components/AdminPanelView';
@@ -133,6 +134,7 @@ const MainAppContent: React.FC = () => {
               <SubscriptionPurchaseView />
             )}
             {activeTab === 'deployments' && <DeploymentsView />}
+            {activeTab === 'autoreply-bot' && <SingleReplyBotView />}
             {activeTab === 'business-bot' && <BusinessBotView />}
             {activeTab === 'templates' && <TemplatesView />}
             {activeTab === 'wallet' && <WalletView />}

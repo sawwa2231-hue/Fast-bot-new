@@ -4,6 +4,8 @@ import { seedDefaultVoiceFiles } from "./voiceService";
 
 const DATA_DIR = path.resolve(process.cwd(), "data");
 const DB_FILE = path.resolve(DATA_DIR, "admin_system_db.json");
+const DB_TMP_FILE = path.resolve(DATA_DIR, "admin_system_db.json.tmp");
+const DB_BAK_FILE = path.resolve(DATA_DIR, "admin_system_db.bak.json");
 
 const DEFAULT_SITE_DESIGN = {
   brandName: "YASHI HALLS",
@@ -234,33 +236,62 @@ class AdminStore {
   }
 
   loadDatabase() {
+    const tryParseDb = (filePath: string) => {
+      if (!fs.existsSync(filePath)) return null;
+      const raw = fs.readFileSync(filePath, "utf-8");
+      if (!raw || !raw.trim()) return null;
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_DB,
+        ...parsed,
+        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+        voiceReplies: Array.isArray(parsed.voiceReplies) ? parsed.voiceReplies : []
+      };
+    };
+
     try {
-      if (fs.existsSync(DB_FILE)) {
-        const raw = fs.readFileSync(DB_FILE, "utf-8");
-        const parsed = JSON.parse(raw);
-        return {
-          ...DEFAULT_DB,
-          ...parsed,
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
-          voiceReplies: Array.isArray(parsed.voiceReplies) ? parsed.voiceReplies : []
-        };
+      const primary = tryParseDb(DB_FILE);
+      if (primary) return primary;
+    } catch (e) {
+      console.error("Failed to parse primary admin db file, attempting backup recovery:", e);
+    }
+
+    try {
+      const backup = tryParseDb(DB_BAK_FILE);
+      if (backup) {
+        console.warn("[AdminStore] Recovered database cleanly from rolling backup file.");
+        return backup;
       }
     } catch (e) {
-      console.error("Failed to load admin db file, using defaults:", e);
+      console.error("Failed to parse backup admin db file, using defaults:", e);
     }
-    this.saveDatabase(DEFAULT_DB);
+
+    this.saveDatabaseImmediate(DEFAULT_DB);
     return DEFAULT_DB;
   }
 
   private saveTimeout: any = null;
+
+  private writeDbAtomic(data: any) {
+    this.ensureDataDir();
+    const serialized = JSON.stringify(data, null, 2);
+    fs.writeFileSync(DB_TMP_FILE, serialized, "utf-8");
+    if (fs.existsSync(DB_FILE)) {
+      try {
+        fs.copyFileSync(DB_FILE, DB_BAK_FILE);
+      } catch {}
+    }
+    fs.renameSync(DB_TMP_FILE, DB_FILE);
+  }
 
   saveDatabase(data: any) {
     try {
       this.ensureDataDir();
       if (this.saveTimeout) clearTimeout(this.saveTimeout);
       this.saveTimeout = setTimeout(() => {
+        this.saveTimeout = null;
         try {
-          fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), "utf-8");
+          this.writeDbAtomic(data);
         } catch (err) {
           console.error("Failed to save admin system db:", err);
         }
@@ -272,10 +303,25 @@ class AdminStore {
 
   saveDatabaseImmediate(data: any) {
     try {
-      this.ensureDataDir();
-      fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), "utf-8");
+      if (this.saveTimeout) {
+        clearTimeout(this.saveTimeout);
+        this.saveTimeout = null;
+      }
+      this.writeDbAtomic(data);
     } catch (err) {
       console.error("Failed to save admin system db:", err);
+    }
+  }
+
+  flushAllPendingSaves() {
+    try {
+      if (this.saveTimeout) {
+        clearTimeout(this.saveTimeout);
+        this.saveTimeout = null;
+      }
+      this.writeDbAtomic(this.db);
+    } catch (err) {
+      console.error("Failed to flush admin system db:", err);
     }
   }
 
@@ -640,13 +686,58 @@ class AdminStore {
 
   private lastBackupTimes: Map<string, number> = new Map();
 
+  private isRegisteredCredsJson(raw: string): boolean {
+    try {
+      const parsed = JSON.parse(raw);
+      return Boolean(
+        parsed &&
+          (parsed.registered === true ||
+            parsed.me?.id ||
+            parsed.account ||
+            (Array.isArray(parsed.signalIdentities) && parsed.signalIdentities.length > 0))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  saveSessionBackupSync(userId: string, sessionDir: string) {
+    try {
+      const safeKey = (userId || "default").replace(/[^a-zA-Z0-9_-]/g, "_");
+      if (!fs.existsSync(sessionDir)) return;
+      const credsPath = path.join(sessionDir, "creds.json");
+      if (!fs.existsSync(credsPath)) return;
+      const credsRaw = fs.readFileSync(credsPath, "utf-8");
+      if (!this.isRegisteredCredsJson(credsRaw)) return;
+
+      const files = fs.readdirSync(sessionDir);
+      const backup: Record<string, string> = {};
+      for (const file of files) {
+        if (file.endsWith(".json")) {
+          const content = fs.readFileSync(path.join(sessionDir, file), "utf-8");
+          if (content && content.length > 0) {
+            backup[file] = content;
+          }
+        }
+      }
+      if (Object.keys(backup).length > 0) {
+        if (!this.db.sessionBackups) this.db.sessionBackups = {};
+        this.db.sessionBackups[safeKey] = backup;
+        this.lastBackupTimes.set(safeKey, Date.now());
+        this.saveDatabaseImmediate(this.db);
+      }
+    } catch (err: any) {
+      console.warn("[AdminStore] Sync session backup note:", err?.message);
+    }
+  }
+
   saveSessionBackup(userId: string, sessionDir: string, force = false) {
     try {
       const safeKey = (userId || "default").replace(/[^a-zA-Z0-9_-]/g, "_");
       const now = Date.now();
       const last = this.lastBackupTimes.get(safeKey) || 0;
 
-      if (!force && now - last < 60000) {
+      if (!force && now - last < 5000) {
         return;
       }
       this.lastBackupTimes.set(safeKey, now);
@@ -655,6 +746,11 @@ class AdminStore {
 
       setImmediate(async () => {
         try {
+          const credsPath = path.join(sessionDir, "creds.json");
+          if (!fs.existsSync(credsPath)) return;
+          const credsRaw = await fs.promises.readFile(credsPath, "utf-8");
+          if (!this.isRegisteredCredsJson(credsRaw)) return;
+
           const files = await fs.promises.readdir(sessionDir);
           const backup: Record<string, string> = {};
           for (const file of files) {
@@ -669,7 +765,11 @@ class AdminStore {
           if (Object.keys(backup).length > 0) {
             if (!this.db.sessionBackups) this.db.sessionBackups = {};
             this.db.sessionBackups[safeKey] = backup;
-            this.saveDatabase(this.db);
+            if (force) {
+              this.saveDatabaseImmediate(this.db);
+            } else {
+              this.saveDatabase(this.db);
+            }
           }
         } catch (err: any) {
           console.warn("[AdminStore] Async session backup note:", err?.message);

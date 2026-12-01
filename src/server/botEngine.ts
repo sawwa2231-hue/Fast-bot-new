@@ -53,6 +53,12 @@ import { handleExpandedCommands } from "./expandedCommands";
 import { getBusinessStore, resolveLocalAssetPath, sanitizePanelCommandSlug, BusinessProduct, BusinessPricePackage, BusinessStoreData } from "./businessStore";
 import { getBusinessPayState, createBusinessPayOrder, estimateAmountLkr, getApkBinaryPath, getApkBinaryInfo, buildBotLinkKey, BusinessPayEvent, BusinessPayOrder } from "./businessPayService";
 import {
+  claimSingleAutoReply,
+  confirmSingleAutoReplySent,
+  rollbackSingleAutoReplyClaim,
+  resolveSingleReplyLocalImagePath,
+} from "./singleReplyBotService";
+import {
   getAutoOrderState,
   findProductMapping,
   createAutoOrder,
@@ -121,6 +127,9 @@ class BotEngine {
   isStarting: boolean;
   isFreshPairing: boolean;
   isPairingCodeInFlight: boolean;
+  handshakeReady: boolean;
+  pairingDelayTimer: any;
+  lastQrGeneratedAt: number;
   state: any;
   userId: string;
   sessionDir: string;
@@ -153,7 +162,7 @@ class BotEngine {
   classicMenuContext: Map<string, number>;
   lastClientDevice: Map<string, "android" | "ios" | "web" | "desktop" | "unknown">;
 
-  constructor(userId="default"){this.sock=null;this.logs=[];this.maxLogs=500;this.startTime=null;this.reconnectAttempts=0;this.maxReconnectAttempts=20;this.isExplicitlyStopped=true;this.reconnectTimer=null;this.activePairingPhone=null;this.customPairingCodeRequested=null;this.groupWarnings=new Map;this.activeQuizSessions=new Map;this.processedCalls=new Set;this.processedMessageIds=new Set;this.commandCooldowns=new Map;this.rawQrString=null;this.requestedFromJid=null;this.isQrReady=false;this.voiceCooldownMap=new Map;this.chatMemory=new Map;this.welcomedBusinessCustomers=new Set;this.businessChatState=new Map;this.businessThumbCache=new Map;this.pendingFilmChoices=new Map;this.pendingMediaChoices=new Map;this.classicMenuUsers=new Set;this.classicMenuContext=new Map;this.lastClientDevice=new Map;void cleanupStaleMovieTempFiles().catch(()=>{});this.start247Watchdog();this.chatAiCooldownMap=new Map;this.smartReplyCooldownMap=new Map;this.lastWelcomeSentTime=0;this.isStarting=false;this.isFreshPairing=false;this.isPairingCodeInFlight=false;
+  constructor(userId="default"){this.sock=null;this.logs=[];this.maxLogs=500;this.startTime=null;this.reconnectAttempts=0;this.maxReconnectAttempts=20;this.isExplicitlyStopped=true;this.reconnectTimer=null;this.pairingDelayTimer=null;this.lastQrGeneratedAt=0;this.handshakeReady=false;this.activePairingPhone=null;this.customPairingCodeRequested=null;this.groupWarnings=new Map;this.activeQuizSessions=new Map;this.processedCalls=new Set;this.processedMessageIds=new Set;this.commandCooldowns=new Map;this.rawQrString=null;this.requestedFromJid=null;this.isQrReady=false;this.voiceCooldownMap=new Map;this.chatMemory=new Map;this.welcomedBusinessCustomers=new Set;this.businessChatState=new Map;this.businessThumbCache=new Map;this.pendingFilmChoices=new Map;this.pendingMediaChoices=new Map;this.classicMenuUsers=new Set;this.classicMenuContext=new Map;this.lastClientDevice=new Map;void cleanupStaleMovieTempFiles().catch(()=>{});this.start247Watchdog();this.chatAiCooldownMap=new Map;this.smartReplyCooldownMap=new Map;this.lastWelcomeSentTime=0;this.isStarting=false;this.isFreshPairing=false;this.isPairingCodeInFlight=false;
     this.cachedLogoBuffer = null;
     this.lastCachedLogoUrl = '';
     const initialCandidates = [
@@ -240,6 +249,14 @@ class BotEngine {
     if (safeId.endsWith("__business")) {
       this.state.config.botName = "YASHI BUSINESS";
       this.state.config.plan = "mini";
+    } else if (safeId.endsWith("__autoreply")) {
+      this.state.config.botName = "YASHI AUTO-REPLY";
+      this.state.config.callDetectorEnabled = false;
+      this.state.config.voiceAutoReplyEnabled = false;
+      this.state.config.channelAutoReact = false;
+      this.state.config.smartAutoReply = false;
+      this.state.config.autoReadStatus = false;
+      this.state.config.welcomeMessage = false;
     }
     this.sessionDir = path.resolve(process.cwd(), "data", "sessions", safeId, "whatsapp_session");
     this.configFile = path.resolve(process.cwd(), "data", "sessions", safeId, "bot_config.json");
@@ -415,6 +432,18 @@ class BotEngine {
       }
 
       if (this.hasExistingSession()) {
+        try {
+          const credsPath = path.join(this.sessionDir, "creds.json");
+          const parsed = JSON.parse(fs.readFileSync(credsPath, "utf-8"));
+          const rawJid = String(parsed?.me?.id || "");
+          if (rawJid) {
+            const num = rawJid.split(":")[0] || rawJid.split("@")[0];
+            if (num) this.state.pairedNumber = num;
+          }
+          if (!this.state.isOnline) {
+            this.state.connectionStatus = "reconnecting";
+          }
+        } catch {}
         this.addLog("INFO", "Existing registered WhatsApp session restored and verified in persistent storage.");
         this.isExplicitlyStopped = false;
         return true;
@@ -457,6 +486,9 @@ class BotEngine {
       this.state.config.antiLink = false;
       this.state.config.antiSpam = false;
       this.addLog("INFO", "🟢 Tier set to YASHI HALLS MINI (Free). Quotas set to 50 Media / 100 AI daily requests.");
+    }
+    if (this.userId && this.userId.endsWith("__autoreply")) {
+      this.state.config.botName = "YASHI AUTO-REPLY";
     }
     if (persist) {
       this.saveConfigToFile();
@@ -619,6 +651,11 @@ class BotEngine {
       return { success: true, message: "Bot is already connected and online." };
     }
     this.isStarting = true;
+    this.handshakeReady = false;
+    if (this.pairingDelayTimer) {
+      clearTimeout(this.pairingDelayTimer);
+      this.pairingDelayTimer = null;
+    }
     if (requestedPhone) {
       const cleanPhone = normalizeWhatsAppNumber(requestedPhone);
       if (cleanPhone) {
@@ -712,38 +749,60 @@ class BotEngine {
         adminStore.saveSessionBackup(this.userId, this.sessionDir, false);
       });
 
-      // Eager fast pairing trigger once socket handshake begins
+      // Safety fallback pairing trigger if QR handshake event is delayed (never races before ws/noise handshake)
       if (this.activePairingPhone && !authState.creds.registered) {
         const phoneToPair = this.activePairingPhone;
-        setTimeout(async () => {
-          if (!this.state.pairingCode && this.sock && !this.state.isOnline) {
+        this.pairingDelayTimer = setTimeout(async () => {
+          this.pairingDelayTimer = null;
+          if (
+            !this.isExplicitlyStopped &&
+            this.activePairingPhone === phoneToPair &&
+            !this.state.pairingCode &&
+            this.sock &&
+            this.sock.ws?.isOpen &&
+            !this.state.isOnline
+          ) {
             await this.obtainPairingCode(phoneToPair);
           }
-        }, 1200);
+        }, 3500);
       }
 
       this.sock.ev.on("connection.update", async (update: any) => {
         const { connection, lastDisconnect, qr } = update;
         if (qr) {
+          this.handshakeReady = true;
           this.rawQrString = qr;
-          this.isQrReady = true;
-          this.state.connectionStatus = "qr_ready";
-          try {
-            const dataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 7 });
-            this.state.qrCodeDataUrl = dataUrl;
-            this.addLog("INFO", "✅ Official WhatsApp QR code ready for Linked Devices scan.");
-          } catch (err) {
-            this.addLog("ERROR", "Failed to generate QR Code data URL.");
-          }
 
-          // If phone was provided and code not yet obtained, request single official code
-          if (this.activePairingPhone && !this.state.pairingCode && !authState.creds.registered) {
-            await this.obtainPairingCode(this.activePairingPhone);
+          if (this.activePairingPhone && !authState.creds.registered) {
+            // Pairing Code mode: Noise + registration handshake succeeded cleanly; request pairing code without polluting QR state
+            this.isQrReady = false;
+            this.state.qrCodeDataUrl = null;
+            if (!this.state.pairingCode) {
+              await this.obtainPairingCode(this.activePairingPhone);
+            }
+          } else {
+            // QR Code pairing mode
+            this.isQrReady = true;
+            this.state.connectionStatus = "qr_ready";
+            this.state.pairingCode = null;
+            try {
+              const dataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 7 });
+              this.state.qrCodeDataUrl = dataUrl;
+              this.lastQrGeneratedAt = Date.now();
+              this.addLog("INFO", "✅ Official WhatsApp QR code ready for Linked Devices scan.");
+            } catch (err) {
+              this.addLog("ERROR", "Failed to generate QR Code data URL.");
+            }
           }
         }
 
         if (connection === "close") {
           this.isQrReady = false;
+          this.handshakeReady = false;
+          if (this.pairingDelayTimer) {
+            clearTimeout(this.pairingDelayTimer);
+            this.pairingDelayTimer = null;
+          }
           if (this.isExplicitlyStopped) {
             this.state.isOnline = false;
             this.state.connectionStatus = "disconnected";
@@ -755,7 +814,8 @@ class BotEngine {
           const statusCode = lastDisconnect?.error?.output?.statusCode;
           const errorMsg = String(lastDisconnect?.error?.message || lastDisconnect?.error || "");
           const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
-          const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515 || statusCode === 428 || statusCode === 408;
+          const isRestartSignal = statusCode === DisconnectReason.restartRequired || statusCode === 515 || statusCode === 428;
+          const isTimedOut = statusCode === DisconnectReason.timedOut || statusCode === 408;
 
           this.state.isOnline = false;
           this.startTime = null;
@@ -768,7 +828,9 @@ class BotEngine {
             this.reconnectTimer = setTimeout(() => {
               this.reconnectTimer = null;
               if (!this.isExplicitlyStopped && !this.state.isOnline) {
-                this.start(this.activePairingPhone || requestedPhone);
+                const registered = this.hasExistingSession();
+                if (registered) this.activePairingPhone = null;
+                this.start(registered ? null : this.activePairingPhone);
               }
             }, 8000);
             return;
@@ -780,6 +842,9 @@ class BotEngine {
             this.state.pairedNumber = null;
             this.state.pairingCode = null;
             this.state.qrCodeDataUrl = null;
+            this.activePairingPhone = null;
+            this.isQrReady = false;
+            adminStore.deleteSessionBackup(this.userId);
             this.clearSessionFiles();
             return;
           }
@@ -789,28 +854,47 @@ class BotEngine {
             this.cleanupCorruptSessionKeys();
           }
 
-          if (isRestartRequired) {
-            this.addLog("INFO", "WhatsApp stream restart signal received. Graceful reconnect in 2.0s...");
+          if (isRestartSignal) {
+            const hasRegistered = this.hasExistingSession();
+            if (hasRegistered) {
+              this.activePairingPhone = null;
+            }
+            this.addLog("INFO", "WhatsApp stream restart signal received. Graceful reconnect in 1.5s...");
             if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
             this.reconnectTimer = setTimeout(() => {
               this.reconnectTimer = null;
               if (!this.isExplicitlyStopped) {
-                this.start(this.activePairingPhone || requestedPhone);
+                this.start(this.hasExistingSession() ? null : this.activePairingPhone);
               }
-            }, 2000);
+            }, 1500);
             return;
           }
 
           // Check if ANY credentials or session files exist on disk
-          const hasSession = this.hasExistingSession() || this.hasAnySessionCreds();
+          const hasRegisteredSession = this.hasExistingSession();
 
-          if (!hasSession && !this.activePairingPhone && this.state.connectionStatus !== "pairing_code_ready" && this.state.connectionStatus !== "qr_ready") {
+          if (isTimedOut && !hasRegisteredSession) {
+            const isQrRefsEnded = errorMsg.toLowerCase().includes("qr refs attempts ended");
+            if (isQrRefsEnded || this.reconnectAttempts >= 1) {
+              this.addLog("INFO", "⏱️ QR Code / pairing session expired (408). Click Refresh QR Code or Get Pairing Code to generate a fresh link.");
+              this.state.connectionStatus = "disconnected";
+              this.state.qrCodeDataUrl = null;
+              this.state.pairingCode = null;
+              this.isQrReady = false;
+              this.activePairingPhone = null;
+              return;
+            }
+          }
+
+          if (!hasRegisteredSession && !this.activePairingPhone && this.state.connectionStatus !== "pairing_code_ready" && this.state.connectionStatus !== "qr_ready") {
             this.addLog("INFO", "Pairing socket closed without saved credentials. Ready for new pairing attempt.");
             this.state.connectionStatus = "disconnected";
+            this.state.qrCodeDataUrl = null;
+            this.state.pairingCode = null;
             return;
           }
 
-          // 24/7 NON-STOP ALWAYS-ON RECOVERY: Reconnect registered or pairing sessions automatically
+          // 24/7 NON-STOP ALWAYS-ON RECOVERY: Reconnect registered or active pairing sessions automatically
           this.state.connectionStatus = "reconnecting";
           this.reconnectAttempts++;
           const delayMs = Math.min(800 + (this.reconnectAttempts * 500), 5000);
@@ -820,11 +904,18 @@ class BotEngine {
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
             if (!this.isExplicitlyStopped) {
-              this.start(this.activePairingPhone || requestedPhone);
+              const registered = this.hasExistingSession();
+              if (registered) this.activePairingPhone = null;
+              this.start(registered ? null : this.activePairingPhone);
             }
           }, delayMs);
         } else if (connection === "open") {
           this.isStarting = false;
+          this.handshakeReady = true;
+          if (this.pairingDelayTimer) {
+            clearTimeout(this.pairingDelayTimer);
+            this.pairingDelayTimer = null;
+          }
           this.reconnectAttempts = 0;
           this.activePairingPhone = null;
           this.isQrReady = false;
@@ -834,10 +925,10 @@ class BotEngine {
           this.state.pairingCode = null;
           this.startTime = Date.now();
           this.state.startedAt = new Date().toISOString();
-          adminStore.saveSessionBackup(this.userId, this.sessionDir, true);
           const userJid = this.sock?.user?.id || "";
           const phoneNum = userJid.split(":")[0] || userJid.split("@")[0] || "Unknown";
           this.state.pairedNumber = phoneNum;
+          adminStore.saveSessionBackupSync(this.userId, this.sessionDir);
           this.addLog("INFO", `✅ Connection established! ${this.state.config.botName} (${this.state.config.plan.toUpperCase()}) is now ONLINE for +${phoneNum}`);
           this.addLog("INFO", `Ready to respond to commands with prefix '${this.state.config.prefix}'.`);
 
@@ -850,8 +941,9 @@ class BotEngine {
             const sessionWelcomeKey = `${this.userId}_${phoneNum}`;
             const alreadyWelcomed = adminStore.isSessionWelcomed(sessionWelcomeKey);
 
-            // ONLY send welcome card upon a fresh, brand-new pairing. NEVER on reconnects!
-            const shouldSendWelcomeCard = Boolean(this.isFreshPairing) && !alreadyWelcomed;
+            // ONLY send welcome card upon a fresh, brand-new pairing. NEVER on reconnects or __autoreply!
+            const isAutoReplyTenant = Boolean(this.userId && this.userId.endsWith("__autoreply"));
+            const shouldSendWelcomeCard = Boolean(this.isFreshPairing) && !alreadyWelcomed && !isAutoReplyTenant;
             this.isFreshPairing = false;
 
             if (targetJid && this.sock && shouldSendWelcomeCard) {
@@ -965,6 +1057,7 @@ class BotEngine {
       // Group auto-welcome & auto-goodbye messages are disabled/removed.
 
       this.sock.ev.on("call", async (calls: any) => {
+        if (this.userId && this.userId.endsWith("__autoreply")) return;
         if (!this.state.config.callDetectorEnabled) return;
         for (const call of calls) {
           if (call.status !== "offer") continue;
@@ -1024,14 +1117,18 @@ Type ".menu" to explore our services.
         for (const msg of messages) {
           if (!msg.message) continue;
           this.state.totalMessagesReceived++;
-          if (this.state.config.autoReadStatus && msg.key.remoteJid === "status@broadcast") {
+          const isAutoReplyTenant = Boolean(this.userId && this.userId.endsWith("__autoreply"));
+          if (!isAutoReplyTenant && this.state.config.autoReadStatus && msg.key.remoteJid === "status@broadcast") {
             try {
               await this.sock?.readMessages([msg.key]);
             } catch {}
             continue;
           }
+          if (msg.key.remoteJid === "status@broadcast") {
+            continue;
+          }
           const isChannel = Boolean(msg.key.remoteJid && (msg.key.remoteJid.endsWith("@newsletter") || msg.key.remoteJid.includes("newsletter")));
-          if (this.state.config.channelAutoReact && isChannel && msg.key.remoteJid) {
+          if (!isAutoReplyTenant && this.state.config.channelAutoReact && isChannel && msg.key.remoteJid) {
             try {
               const emojiList = (this.state.config.channelReactEmojis || "❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏").split(",").map((e: string) => e.trim()).filter(Boolean);
               const pickedEmoji = emojiList[Math.floor(Math.random() * emojiList.length)] || "❤️";
@@ -1064,20 +1161,38 @@ Type ".menu" to explore our services.
     if (this.state.pairingCode) return this.state.pairingCode;
     if (this.isPairingCodeInFlight) return null;
     if (!this.sock || this.sock.authState?.creds?.registered) return null;
+    if (this.activePairingPhone && this.activePairingPhone !== phone) return null;
 
     this.isPairingCodeInFlight = true;
     try {
+      // Wait briefly for WebSocket open + Noise handshake readiness before calling requestPairingCode
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 5000) {
+        if (!this.sock || this.isExplicitlyStopped) return null;
+        if (this.sock.ws?.isOpen && this.handshakeReady) break;
+        if (this.sock.ws?.isOpen && Date.now() - waitStart > 2200) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      if (!this.sock || !this.sock.ws?.isOpen || this.sock.authState?.creds?.registered) {
+        return null;
+      }
+
       this.addLog("INFO", `⚡ Requesting official WhatsApp Pairing Code for +${phone}...`);
       const rawCode = await this.sock.requestPairingCode(phone);
       if (rawCode) {
         const formattedCode = rawCode.includes("-") ? rawCode : rawCode.match(/.{1,4}/g)?.join("-") || rawCode;
         this.state.pairingCode = formattedCode;
+        this.state.qrCodeDataUrl = null;
+        this.isQrReady = false;
         this.state.connectionStatus = "pairing_code_ready";
         this.addLog("SUCCESS", `✅ [AUTHENTIC CODE] WhatsApp Pairing Code ready for +${phone}: ${formattedCode}`);
         return formattedCode;
       }
     } catch (err: any) {
       this.addLog("WARN", `WhatsApp pairing code note (+${phone}): ${err?.message || err}`);
+      if (this.sock?.authState?.creds && !this.sock.authState.creds.registered) {
+        delete this.sock.authState.creds.me;
+      }
     } finally {
       this.isPairingCodeInFlight = false;
     }
@@ -1107,6 +1222,7 @@ Type ".menu" to explore our services.
       this.reconnectTimer = null;
     }
     await this.stop(false);
+    this.activePairingPhone = cleanPhone;
     adminStore.deleteSessionBackup(this.userId);
     this.clearSessionFiles();
     this.state.pairedNumber = null;
@@ -1132,7 +1248,12 @@ Type ".menu" to explore our services.
         };
       }
 
-      if (this.sock && !this.state.pairingCode && !this.isPairingCodeInFlight && Date.now() - startTime > 1500) {
+      if (
+        this.sock &&
+        !this.state.pairingCode &&
+        !this.isPairingCodeInFlight &&
+        (this.handshakeReady || (this.sock.ws?.isOpen && Date.now() - startTime > 3000))
+      ) {
         const code = await this.obtainPairingCode(cleanPhone);
         if (code) {
           return {
@@ -1144,7 +1265,11 @@ Type ".menu" to explore our services.
         }
       }
 
-      await new Promise((r) => setTimeout(r, 400));
+      if (this.state.connectionStatus === "disconnected" && !this.isStarting && Date.now() - startTime > 4000) {
+        break;
+      }
+
+      await new Promise((r) => setTimeout(r, 350));
     }
 
     if (this.state.pairingCode) {
@@ -1156,6 +1281,13 @@ Type ".menu" to explore our services.
       };
     }
 
+    if (this.state.connectionStatus === "disconnected" || !this.sock) {
+      return {
+        success: false,
+        message: "Could not obtain pairing code from WhatsApp. Please verify the number and try again.",
+      };
+    }
+
     return {
       success: true,
       code: "PENDING",
@@ -1164,7 +1296,28 @@ Type ".menu" to explore our services.
   }
 
   async generateQrCode(forceNew = false) {
-    if (!forceNew && this.state.qrCodeDataUrl && (this.state.connectionStatus === "qr_ready" || this.isQrReady)) {
+    // NEVER wipe an existing paired WhatsApp session automatically (e.g. during reconnects/updates)
+    if (this.hasExistingSession() && (!forceNew || this.state.isOnline)) {
+      if (!this.state.isOnline && !this.isStarting && !this.reconnectTimer) {
+        this.start(null).catch(() => {});
+      }
+      return {
+        success: true,
+        alreadyPaired: true,
+        pairedNumber: this.state.pairedNumber,
+        message: "Paired WhatsApp session is active — reconnecting cleanly without disconnecting.",
+      };
+    }
+
+    const isFreshReusableQr =
+      !forceNew &&
+      !this.activePairingPhone &&
+      Boolean(this.state.qrCodeDataUrl) &&
+      (this.state.connectionStatus === "qr_ready" || this.isQrReady) &&
+      Boolean(this.sock?.ws?.isOpen) &&
+      Date.now() - this.lastQrGeneratedAt < 45000;
+
+    if (isFreshReusableQr) {
       return { success: true, qr: this.state.qrCodeDataUrl, message: "QR code ready." };
     }
     this.addLog("INFO", "Initiating fresh WhatsApp QR Code pairing...");
@@ -1177,12 +1330,14 @@ Type ".menu" to explore our services.
       this.reconnectTimer = null;
     }
     await this.stop(false);
+    this.activePairingPhone = null;
     adminStore.deleteSessionBackup(this.userId);
     this.clearSessionFiles();
     this.state.pairedNumber = null;
     this.state.pairingCode = null;
     this.state.qrCodeDataUrl = null;
     this.isQrReady = false;
+    this.lastQrGeneratedAt = 0;
 
     const startRes = await this.start(null);
     if (!startRes.success) {
@@ -1192,6 +1347,9 @@ Type ".menu" to explore our services.
     while (Date.now() - start < 20000) {
       if (this.state.qrCodeDataUrl) {
         return { success: true, qr: this.state.qrCodeDataUrl, message: "QR code generated successfully." };
+      }
+      if (this.state.connectionStatus === "disconnected" && !this.isStarting && Date.now() - start > 4000) {
+        break;
       }
       await new Promise((r) => setTimeout(r, 300));
     }
@@ -1323,17 +1481,24 @@ Type ".menu" to explore our services.
 
   async stop(isUserExplicitStop = true) {
     this.isStarting = false;
+    this.handshakeReady = false;
+    this.isPairingCodeInFlight = false;
     this.isExplicitlyStopped = isUserExplicitStop;
     this.reconnectAttempts = isUserExplicitStop ? this.maxReconnectAttempts : 0;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.pairingDelayTimer) {
+      clearTimeout(this.pairingDelayTimer);
+      this.pairingDelayTimer = null;
+    }
     this.isQrReady = false;
     this.startTime = null;
     this.state.isOnline = false;
     this.state.connectionStatus = "disconnected";
     if (isUserExplicitStop) {
+      this.activePairingPhone = null;
       this.state.qrCodeDataUrl = null;
       this.state.pairingCode = null;
     }
@@ -1344,7 +1509,8 @@ Type ".menu" to explore our services.
         this.sock.ev.removeAllListeners("messages.upsert");
         this.sock.ev.removeAllListeners("call");
         this.sock.ev.removeAllListeners("group-participants.update");
-        try { this.sock.ws?.close(); } catch (e) {}
+        try { this.sock.ws?.terminate?.(); } catch (e) {}
+        try { this.sock.ws?.close?.(); } catch (e) {}
         try { this.sock.end(void 0); } catch (e) {}
       } catch (err) {}
       this.sock = null;
@@ -1636,6 +1802,12 @@ Type ".menu" to explore our services.
     const rawExtractedText = (messageContent || "").trim();
     let text = rawExtractedText;
     const prefix = this.state.config.prefix || ".";
+
+    // --- DEDICATED SINGLE CUSTOM MESSAGE AUTO-REPLY BOT FLOW ---
+    if (this.userId && this.userId.endsWith("__autoreply")) {
+      await this.handleSingleAutoReplyMessage(msg, jid, sender, isGroup);
+      return;
+    }
 
     // --- DEDICATED BUSINESS BOT STORE FLOW ---
     if (this.userId && this.userId.endsWith("__business")) {
@@ -10753,6 +10925,131 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
     }
   }
 
+  async handleSingleAutoReplyMessage(msg: any, jid: string, sender: string, isGroup: boolean) {
+    try {
+      if (!this.sock || !msg?.key) return;
+      // Strict guard: never reply to own outgoing messages or self-chat echoes
+      if (msg.key.fromMe) return;
+      // Ignore system stub notifications (missed calls, security code changes, group metadata stubs)
+      if (msg.messageStubType) return;
+
+      // Unwrap nested containers and confirm an actual customer-authored message exists
+      let unwrapped: any = msg.message;
+      let depth = 0;
+      while (
+        depth < 5 &&
+        unwrapped &&
+        (unwrapped.ephemeralMessage?.message ||
+          unwrapped.viewOnceMessage?.message ||
+          unwrapped.viewOnceMessageV2?.message ||
+          unwrapped.viewOnceMessageV2Extension?.message ||
+          unwrapped.documentWithCaptionMessage?.message)
+      ) {
+        unwrapped =
+          unwrapped.ephemeralMessage?.message ||
+          unwrapped.viewOnceMessage?.message ||
+          unwrapped.viewOnceMessageV2?.message ||
+          unwrapped.viewOnceMessageV2Extension?.message ||
+          unwrapped.documentWithCaptionMessage?.message;
+        depth++;
+      }
+      if (!unwrapped) return;
+
+      const hasRealUserPayload = Boolean(
+        unwrapped.conversation ||
+        unwrapped.extendedTextMessage ||
+        unwrapped.imageMessage ||
+        unwrapped.videoMessage ||
+        unwrapped.audioMessage ||
+        unwrapped.pttMessage ||
+        unwrapped.documentMessage ||
+        unwrapped.stickerMessage ||
+        unwrapped.contactMessage ||
+        unwrapped.contactsArrayMessage ||
+        unwrapped.locationMessage ||
+        unwrapped.liveLocationMessage ||
+        unwrapped.buttonsResponseMessage ||
+        unwrapped.templateButtonReplyMessage ||
+        unwrapped.listResponseMessage ||
+        unwrapped.interactiveResponseMessage ||
+        unwrapped.orderMessage ||
+        unwrapped.productMessage ||
+        unwrapped.requestPhoneNumberMessage
+      );
+      if (!hasRealUserPayload) return;
+
+      // Collect ALL possible identifiers for this customer (including LID <-> PN mappings)
+      const candidates = new Set<string>();
+      if (isGroup) {
+        if (jid) candidates.add(jid);
+      } else {
+        const rawCandidates = [
+          jid,
+          msg.key.remoteJid,
+          msg.key.remoteJidAlt,
+          msg.key.senderPn,
+          msg.key.participant,
+          msg.key.participantAlt,
+          msg.key.participantPn,
+          msg.participant,
+          sender,
+        ];
+        for (const c of rawCandidates) {
+          if (typeof c === "string" && c.trim()) {
+            candidates.add(c.trim());
+          }
+        }
+        const lidMapping = this.sock?.signalRepository?.lidMapping;
+        if (lidMapping) {
+          for (const c of Array.from(candidates)) {
+            try {
+              if (c.endsWith("@lid") && typeof lidMapping.getPNForLID === "function") {
+                const pn = await lidMapping.getPNForLID(c);
+                if (typeof pn === "string" && pn.trim()) candidates.add(pn.trim());
+              } else if ((c.endsWith("@s.whatsapp.net") || c.endsWith("@c.us")) && typeof lidMapping.getLIDForPN === "function") {
+                const lid = await lidMapping.getLIDForPN(c);
+                if (typeof lid === "string" && lid.trim()) candidates.add(lid.trim());
+              }
+            } catch {}
+          }
+        }
+      }
+
+      // Synchronous atomic check + reservation BEFORE awaiting sendMessage (blocks concurrent burst messages)
+      const claim = claimSingleAutoReply(this.userId, Array.from(candidates), isGroup);
+      if (!claim.allowed) {
+        if (claim.reason === "already_sent_once" || claim.reason === "cooldown_active") {
+          this.addLog("INFO", `⏭️ [AUTO-REPLY] Skipped repeat message from ${claim.display} (${claim.reason})`);
+        }
+        return;
+      }
+
+      // Send STRICTLY ONLY the single configured custom message (with optional attached photo)
+      try {
+        const imgUrl = (claim.imageUrl || "").trim();
+        const captionText = claim.replyText || "";
+        if (imgUrl) {
+          const localImgPath = resolveSingleReplyLocalImagePath(imgUrl);
+          const mediaSource = localImgPath ? fs.readFileSync(localImgPath) : { url: imgUrl };
+          const imgPayload = captionText.trim()
+            ? { image: mediaSource, caption: captionText }
+            : { image: mediaSource };
+          await this.sock.sendMessage(jid, imgPayload);
+        } else {
+          await this.sock.sendMessage(jid, { text: captionText });
+        }
+        confirmSingleAutoReplySent(this.userId, claim.keys, claim.display);
+        this.state.autoRepliesSentCount++;
+        this.addLog("SUCCESS", `✉️ [SINGLE AUTO-REPLY] Sent configured message to ${claim.display}`);
+      } catch (sendErr: any) {
+        rollbackSingleAutoReplyClaim(this.userId, claim.keys, claim.previousEntries);
+        throw sendErr;
+      }
+    } catch (err: any) {
+      this.addLog("ERROR", `❌ [AUTO-REPLY BOT] Send error: ${err?.message || err}`);
+    }
+  }
+
   formatUptime(){if(!this.startTime)return"0m";const totalSec=Math.floor((Date.now()-this.startTime)/1e3);const hours=Math.floor(totalSec/3600);const minutes=Math.floor(totalSec%3600/60);const seconds=totalSec%60;if(hours>0)return`${hours}h ${minutes}m ${seconds}s`;if(minutes>0)return`${minutes}m ${seconds}s`;return`${seconds}s`}}const userEngines = new Map<string, BotEngine>();
 function getBotEngine(userId = "primary"): BotEngine {
   let cleanId = userId && typeof userId === "string" && userId.trim() ? userId.trim() : "primary";
@@ -10770,6 +11067,9 @@ const botEngine = getBotEngine("primary");
 
 export async function autoBootAllRegisteredBots() {
   try {
+    // Brief settle delay so an exiting previous server instance releases WhatsApp sockets cleanly (prevents 440 collision)
+    await new Promise((r) => setTimeout(r, 600));
+
     const accountsToBoot = new Set<string>(["primary"]);
     const dbBackups = adminStore.db?.sessionBackups || {};
     for (const key of Object.keys(dbBackups)) {
@@ -10786,6 +11086,7 @@ export async function autoBootAllRegisteredBots() {
       }
     }
 
+    let bootedCount = 0;
     for (const uId of accountsToBoot) {
       const engine = getBotEngine(uId);
       engine.syncWithAuthoritativeTier();
@@ -10801,6 +11102,10 @@ export async function autoBootAllRegisteredBots() {
         }
       }
       if (engine.hasExistingSession() && !engine.state.isOnline) {
+        if (bootedCount > 0) {
+          await new Promise((r) => setTimeout(r, 350));
+        }
+        bootedCount++;
         engine.addLog("INFO", `[24/7 AutoBoot] Restoring 24/7 session container for account: ${uId}`);
         engine.start().catch((err: any) => {
           console.warn(`[AutoBoot] Startup note for ${uId}:`, err?.message || err);
@@ -10809,6 +11114,27 @@ export async function autoBootAllRegisteredBots() {
     }
   } catch (err: any) {
     console.warn(`[AutoBoot] Error:`, err?.message || err);
+  }
+}
+
+export async function gracefulShutdownAllBots() {
+  try {
+    for (const engine of userEngines.values()) {
+      try {
+        if (engine.watchdogTimer) {
+          clearInterval(engine.watchdogTimer);
+          engine.watchdogTimer = null;
+        }
+        if (engine.hasExistingSession()) {
+          adminStore.saveSessionBackupSync(engine.userId, engine.sessionDir);
+        }
+        await engine.stop(false);
+        engine.isExplicitlyStopped = true;
+      } catch {}
+    }
+    adminStore.flushAllPendingSaves();
+  } catch (err: any) {
+    console.warn("[GracefulShutdown] Note:", err?.message || err);
   }
 }
 

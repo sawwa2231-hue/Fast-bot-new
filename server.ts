@@ -21,6 +21,28 @@ process.on('unhandledRejection', (reason) => {
 });
 
 import { startServer } from './src/server/appServer';
+import { gracefulShutdownAllBots } from './src/server/botEngine';
+
+let isShuttingDown = false;
+async function handleShutdownSignal(signal: string) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[SERVER] Received ${signal}. Flushing WhatsApp sessions & closing sockets gracefully...`);
+  try {
+    await Promise.race([
+      gracefulShutdownAllBots(),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch {}
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => {
+  void handleShutdownSignal('SIGTERM');
+});
+process.on('SIGINT', () => {
+  void handleShutdownSignal('SIGINT');
+});
 
 startServer().catch((err) => {
   console.error('Fatal Server Error:', err);

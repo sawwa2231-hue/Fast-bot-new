@@ -49,15 +49,19 @@ export const PairingView: React.FC = () => {
   const isQrRequestedRef = useRef(false);
   const codeResultRef = useRef<HTMLDivElement | null>(null);
 
-  // Trigger QR generation when switching to qrCode mode if not yet online
+  // Trigger QR generation when switching to qrCode mode if not yet online or paired
   useEffect(() => {
-    if (mode === "qrCode" && !serverBotState?.isOnline && !isQrRequestedRef.current) {
+    const hasPairedOrReconnecting =
+      Boolean(serverBotState?.pairedNumber) ||
+      serverBotState?.connectionStatus === 'connecting' ||
+      serverBotState?.connectionStatus === 'reconnecting';
+    if (mode === "qrCode" && !serverBotState?.isOnline && !hasPairedOrReconnecting && !isQrRequestedRef.current) {
       isQrRequestedRef.current = true;
       generateQrCode(false).finally(() => {
         isQrRequestedRef.current = false;
       });
     }
-  }, [mode, serverBotState?.isOnline, generateQrCode]);
+  }, [mode, serverBotState?.isOnline, serverBotState?.pairedNumber, serverBotState?.connectionStatus, generateQrCode]);
 
   const activePairCode = serverBotState?.pairingCode || pairingSession?.pairCode;
 
@@ -126,6 +130,10 @@ export const PairingView: React.FC = () => {
   };
 
   const isOnline = serverBotState?.isOnline;
+  const isPairedReconnecting =
+    !isOnline &&
+    Boolean(serverBotState?.pairedNumber) &&
+    (serverBotState?.connectionStatus === 'reconnecting' || serverBotState?.connectionStatus === 'connecting');
 
   return (
     <div className="max-w-xl mx-auto px-4 py-5 space-y-5 pb-28">
@@ -309,6 +317,49 @@ export const PairingView: React.FC = () => {
             <WhatsAppMenuInteractivePreview />
           </div>
         </motion.div>
+      ) : isPairedReconnecting ? (
+        <div className="rounded-3xl bg-gradient-to-br from-amber-950/40 via-[#111822] to-[#121c27] border-2 border-amber-500/50 p-6 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-300 shrink-0">
+                <RefreshCw className="w-5 h-5 animate-spin" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-amber-200">
+                  WhatsApp Connected — Auto-Reconnecting...
+                </h3>
+                <p className="text-xs text-slate-300 font-mono">
+                  Linked number: +{serverBotState?.pairedNumber}
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-mono text-amber-300 font-bold">RECONNECTING</span>
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            ඔබගේ WhatsApp අංකය සුරක්ෂිතව සම්බන්ධ වී ඇත. Update එකෙන් පසු ස්වයංක්‍රීයව නැවත සම්බන්ධ වෙමින් පවතී (නැවත Pair කිරීම අවශ්‍ය නොවේ).
+          </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                restartBot();
+              }}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-[#182635] hover:bg-[#203448] border border-cyan-500/30 text-cyan-300 font-bold text-xs uppercase flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Restart Socket</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearSession}
+              className="py-2.5 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 font-bold text-xs uppercase flex items-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Disconnect</span>
+            </button>
+          </div>
+        </div>
       ) : (
         <>
           {/* Selector Tabs matching Screenshot */}

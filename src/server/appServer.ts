@@ -23,6 +23,12 @@ try {
 } catch (e) {}
 
 import { botEngine, getBotEngine, autoBootAllRegisteredBots } from './botEngine';
+import {
+  getSingleReplyPublicConfig,
+  updateSingleReplyConfig,
+  resetSingleReplySentRecipients,
+  saveSingleReplyImageFromBase64,
+} from './singleReplyBotService';
 import { askGemini } from './geminiService';
 import { getPluginStatusList } from './pluginService';
 import { adminStore } from './adminStore';
@@ -159,13 +165,21 @@ async function startServer() {
     const allowedIds = new Set([
       principal.uid,
       `${principal.uid}__business`,
+      `${principal.uid}__autoreply`,
       emailKey,
       `${emailKey}__business`,
+      `${emailKey}__autoreply`,
     ]);
     if (requested && allowedIds.has(requested)) {
       return requested;
     }
-    return defaultFallback.endsWith('__business') ? `${principal.uid}__business` : principal.uid;
+    if (defaultFallback.endsWith('__business')) {
+      return `${principal.uid}__business`;
+    }
+    if (defaultFallback.endsWith('__autoreply')) {
+      return `${principal.uid}__autoreply`;
+    }
+    return principal.uid;
   };
 
   // Multi-Tenant Isolation Helper: Resolves customer's private BotEngine based on authenticated UID
@@ -808,6 +822,101 @@ async function startServer() {
       res.json({ success: true, data: updated });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to update config' });
+    }
+  });
+
+  // --- SINGLE CUSTOM MESSAGE AUTO-REPLY BOT ENDPOINTS ---
+  const getAutoReplyTenantId = (req: Request) => {
+    return resolveScopedUserId(req, 'primary__autoreply');
+  };
+
+  app.get('/api/single-reply-bot/config', requireAuthenticatedUser, (req: Request, res: Response) => {
+    try {
+      const tenantId = getAutoReplyTenantId(req);
+      const data = getSingleReplyPublicConfig(tenantId);
+      res.json({ success: true, tenantId, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to read auto-reply config' });
+    }
+  });
+
+  app.post('/api/single-reply-bot/config', requireAuthenticatedUser, (req: Request, res: Response) => {
+    try {
+      const tenantId = getAutoReplyTenantId(req);
+      const { enabled, replyText, imageUrl, imageBase64, replyMode, cooldownMinutes, sendToGroups } = req.body || {};
+
+      if (replyText !== undefined && typeof replyText !== 'string') {
+        return res.status(400).json({ success: false, message: 'replyText must be a string.' });
+      }
+      if (typeof replyText === 'string' && replyText.length > 4000) {
+        return res.status(400).json({ success: false, message: 'replyText cannot exceed 4000 characters.' });
+      }
+      if (imageUrl !== undefined && typeof imageUrl !== 'string') {
+        return res.status(400).json({ success: false, message: 'imageUrl must be a string.' });
+      }
+      if (replyMode !== undefined && replyMode !== 'once' && replyMode !== 'cooldown') {
+        return res.status(400).json({ success: false, message: 'Invalid replyMode.' });
+      }
+
+      let resolvedImageUrl: string | undefined = typeof imageUrl === 'string' ? imageUrl : undefined;
+      if (typeof imageBase64 === 'string' && imageBase64.startsWith('data:image/')) {
+        resolvedImageUrl = saveSingleReplyImageFromBase64(tenantId, imageBase64).url;
+      }
+
+      const data = updateSingleReplyConfig(tenantId, {
+        enabled: typeof enabled === 'boolean' ? enabled : undefined,
+        replyText: typeof replyText === 'string' ? replyText : undefined,
+        imageUrl: resolvedImageUrl,
+        replyMode: replyMode === 'once' || replyMode === 'cooldown' ? replyMode : undefined,
+        cooldownMinutes: cooldownMinutes !== undefined ? Number(cooldownMinutes) : undefined,
+        sendToGroups: typeof sendToGroups === 'boolean' ? sendToGroups : undefined,
+      });
+
+      res.json({ success: true, tenantId, data });
+    } catch (err: any) {
+      res.status(400).json({ success: false, message: err?.message || 'Failed to update auto-reply config' });
+    }
+  });
+
+  app.post('/api/single-reply-bot/upload-image', requireAuthenticatedUser, (req: Request, res: Response) => {
+    try {
+      const tenantId = getAutoReplyTenantId(req);
+      const { imageBase64 } = req.body || {};
+      if (!imageBase64 || typeof imageBase64 !== 'string') {
+        return res.status(400).json({ success: false, message: 'imageBase64 is required.' });
+      }
+      const saved = saveSingleReplyImageFromBase64(tenantId, imageBase64);
+      res.json({ success: true, url: saved.url, data: saved.config });
+    } catch (err: any) {
+      res.status(400).json({ success: false, message: err?.message || 'Failed to upload image' });
+    }
+  });
+
+  app.get('/api/single-reply-bot/assets/:tenant/:filename', (req: Request, res: Response) => {
+    try {
+      const safeTenant = String(req.params.tenant || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeFile = path.basename(String(req.params.filename || ''));
+      if (!/^[a-zA-Z0-9_.-]+\.(png|jpg|webp|gif)$/i.test(safeFile)) {
+        return res.status(404).send('Asset not found');
+      }
+      const assetsDir = path.resolve(process.cwd(), 'data', 'sessions', safeTenant, 'autoreply_assets');
+      const filePath = path.resolve(assetsDir, safeFile);
+      if (!filePath.startsWith(assetsDir + path.sep) || !fs.existsSync(filePath)) {
+        return res.status(404).send('Asset not found');
+      }
+      res.sendFile(filePath);
+    } catch {
+      res.status(404).send('Asset not found');
+    }
+  });
+
+  app.post('/api/single-reply-bot/reset-sent', requireAuthenticatedUser, (req: Request, res: Response) => {
+    try {
+      const tenantId = getAutoReplyTenantId(req);
+      const data = resetSingleReplySentRecipients(tenantId);
+      res.json({ success: true, tenantId, data });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to reset sent customers list' });
     }
   });
 

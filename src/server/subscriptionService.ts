@@ -400,7 +400,7 @@ class SubscriptionService {
   private resolveTierForBotTenant(tenantId: string): SubscriptionPlanId | null {
     const rawTenant = String(tenantId || '').trim();
     if (!rawTenant) return null;
-    const baseId = rawTenant.replace(/__business$/, '');
+    const baseId = rawTenant.replace(/__(business|autoreply)$/, '');
     if (!baseId || baseId === 'primary' || baseId === 'default' || baseId === 'guest') {
       return null;
     }

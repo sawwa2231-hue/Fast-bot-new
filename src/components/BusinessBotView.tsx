@@ -567,7 +567,9 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
         });
         if (res.ok) {
           const data = await res.json();
-          if (data?.success && data?.qr) {
+          if (data?.success && data?.alreadyPaired) {
+            // Paired session is preserved; let status polling update connection state
+          } else if (data?.success && data?.qr) {
             setBotState((prev) =>
               prev
                 ? { ...prev, qrCodeDataUrl: data.qr, connectionStatus: 'qr_ready' }
@@ -585,13 +587,32 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
   );
 
   useEffect(() => {
-    if (isBusinessUnlocked && sectionTab === 'connect' && mode === 'qrCode' && !botState?.isOnline && !isQrRequestedRef.current) {
+    const hasPairedOrReconnecting =
+      Boolean(botState?.pairedNumber) ||
+      botState?.connectionStatus === 'connecting' ||
+      botState?.connectionStatus === 'reconnecting';
+    if (
+      isBusinessUnlocked &&
+      sectionTab === 'connect' &&
+      mode === 'qrCode' &&
+      !botState?.isOnline &&
+      !hasPairedOrReconnecting &&
+      !isQrRequestedRef.current
+    ) {
       isQrRequestedRef.current = true;
       requestQrCode(false).finally(() => {
         isQrRequestedRef.current = false;
       });
     }
-  }, [isBusinessUnlocked, sectionTab, mode, botState?.isOnline, requestQrCode]);
+  }, [
+    isBusinessUnlocked,
+    sectionTab,
+    mode,
+    botState?.isOnline,
+    botState?.pairedNumber,
+    botState?.connectionStatus,
+    requestQrCode,
+  ]);
 
   // --- Store & Product Handlers ---
   const handleMainLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1069,6 +1090,10 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
   };
 
   const isOnline = Boolean(botState?.isOnline);
+  const isPairedReconnecting =
+    !isOnline &&
+    Boolean(botState?.pairedNumber) &&
+    (botState?.connectionStatus === 'reconnecting' || botState?.connectionStatus === 'connecting');
   const isRunning = Boolean(botState && botState.connectionStatus !== 'disconnected');
 
   // Group filtered products by category (strict platform filter)
@@ -2127,6 +2152,45 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
       ) : (
         /* CONNECT & BOT SETTINGS TAB */
         <div className="space-y-5 max-w-xl mx-auto">
+          {isPairedReconnecting && (
+            <div className="rounded-3xl bg-gradient-to-br from-amber-950/40 via-[#111822] to-[#121c27] border-2 border-amber-500/50 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-300 shrink-0">
+                    <RefreshCw className="w-5 h-5 animate-spin" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-amber-200">
+                      Business Bot Connected — Auto-Reconnecting...
+                    </h3>
+                    <p className="text-xs text-slate-300 font-mono">
+                      Linked number: +{botState?.pairedNumber}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-mono text-amber-300 font-bold">RECONNECTING</span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                ඔබගේ Business WhatsApp අංකය සුරක්ෂිතව සම්බන්ධ වී ඇත. Update එකෙන් පසු ස්වයංක්‍රීයව නැවත සම්බන්ධ වෙමින් පවතී.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleRestartBot}
+                  className="px-3.5 py-2 rounded-xl bg-[#182635] hover:bg-[#203448] border border-cyan-500/30 text-cyan-300 font-bold text-xs uppercase cursor-pointer"
+                >
+                  Force Reconnect
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearSession}
+                  className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 font-bold text-xs uppercase cursor-pointer"
+                >
+                  Disconnect
+                </button>
+              </div>
+            </div>
+          )}
           {isOnline ? (
             <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
@@ -2212,7 +2276,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
                 </button>
               </div>
             </motion.div>
-          ) : (
+          ) : isPairedReconnecting ? null : (
             <>
               <div className="grid grid-cols-2 gap-3">
                 <motion.button

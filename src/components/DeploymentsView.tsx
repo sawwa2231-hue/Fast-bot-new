@@ -12,6 +12,7 @@ import {
   Layers,
   Key,
   Link as LinkIcon,
+  MessageSquareText,
   Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -33,6 +34,7 @@ export const DeploymentsView: React.FC = () => {
     setOpenDeployModal,
     updateBotEnv,
     setOpenEditBotModal,
+    setActiveTab,
   } = useApp();
 
   const [activeSubTab, setActiveSubTab] = useState<'pairing' | 'instances'>('pairing');
@@ -58,7 +60,7 @@ export const DeploymentsView: React.FC = () => {
     <div className="space-y-4">
       {/* Top Toggle between WhatsApp Pairing (as in screenshot) & Live Instances */}
       <div className="max-w-xl mx-auto px-4 pt-2">
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#111822] rounded-2xl border border-[#1e2a38]">
+        <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#111822] rounded-2xl border border-[#1e2a38]">
           <button
             type="button"
             onClick={() => {
@@ -89,6 +91,18 @@ export const DeploymentsView: React.FC = () => {
           >
             <Layers className="w-3.5 h-3.5" />
             <span>Active Bots ({bots.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playClick();
+              setActiveTab('autoreply-bot');
+            }}
+            className="py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 text-cyan-300 hover:text-white hover:bg-[#192332] cursor-pointer"
+          >
+            <MessageSquareText className="w-3.5 h-3.5" />
+            <span>Auto-Reply Bot</span>
           </button>
         </div>
       </div>

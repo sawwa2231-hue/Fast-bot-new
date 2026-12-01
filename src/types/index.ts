@@ -1,6 +1,7 @@
 export type AppTab = 
   | 'dashboard' 
   | 'deployments' 
+  | 'autoreply-bot'
   | 'business-bot'
   | 'subscription'
   | 'templates' 

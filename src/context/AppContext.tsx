@@ -1041,6 +1041,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           data = await res.json();
         } catch {}
       }
+      if (data && data.success && data.alreadyPaired) {
+        await refreshBotStatus();
+        return { success: true, message: data.message || 'Paired session preserved.' };
+      }
       if (data && data.success && data.qr) {
         setServerBotState((prev: any) => prev ? { ...prev, qrCodeDataUrl: data.qr, connectionStatus: 'qr_ready' } : ({ qrCodeDataUrl: data.qr, connectionStatus: 'qr_ready' } as any));
         soundFX.playSuccess();

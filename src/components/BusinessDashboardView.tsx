@@ -9,6 +9,7 @@ import {
   Link as LinkIcon,
   LogOut,
   Menu,
+  MessageSquareText,
   Package,
   RefreshCw,
   Send,
@@ -25,11 +26,13 @@ import { withAuthHeaders } from '../utils/authHeaders';
 import { sendPayApkToWhatsApp } from '../utils/apkDownload';
 import { soundFX } from '../utils/sound';
 import { BusinessBotView } from './BusinessBotView';
+import { SingleReplyBotView } from './SingleReplyBotView';
 import { SubscriptionPurchaseView } from './SubscriptionPurchaseView';
 
 type BusinessNavSection =
   | 'overview'
   | 'store'
+  | 'autoreply'
   | 'auto-orders'
   | 'pay'
   | 'connect'
@@ -265,6 +268,7 @@ export const BusinessDashboardView: React.FC = () => {
   const navItems: { id: BusinessNavSection; label: string; icon: React.ElementType }[] = [
     { id: 'overview', label: 'Executive Overview', icon: LayoutDashboard },
     { id: 'store', label: 'Business Bot Store', icon: Store },
+    { id: 'autoreply', label: 'Auto-Reply Bot', icon: MessageSquareText },
     ...(isMasterGloryAdmin
       ? [{ id: 'auto-orders' as BusinessNavSection, label: 'Glory Auto-Orders', icon: Zap }]
       : []),
@@ -697,6 +701,20 @@ export const BusinessDashboardView: React.FC = () => {
                         Dedicated Business Baileys pairing code &amp; QR session
                       </p>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setNavSection('autoreply')}
+                      className="p-4 rounded-xl border border-cyan-500/35 bg-[#0A1320] hover:border-cyan-400 text-left space-y-1 transition-colors cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-cyan-300 flex items-center gap-2">
+                        <MessageSquareText className="w-4 h-4 text-cyan-400" />
+                        <span>Single Auto-Reply Bot</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Separate WhatsApp bot sending ONLY your 1 custom message per customer
+                      </p>
+                    </button>
                   </div>
                 </div>
 
@@ -747,6 +765,7 @@ export const BusinessDashboardView: React.FC = () => {
           )}
 
           {navSection === 'store' && <BusinessBotView embedded initialSection="store" />}
+          {navSection === 'autoreply' && <SingleReplyBotView embedded />}
           {navSection === 'auto-orders' && isMasterGloryAdmin && (
             <BusinessBotView embedded initialSection="auto-orders" />
           )}

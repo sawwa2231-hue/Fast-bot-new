@@ -10,6 +10,7 @@ import {
   UserPlus, 
   Settings,
   Link as LinkIcon,
+  MessageSquareText,
   ShieldAlert
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -29,6 +30,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'subscription', label: 'Subscriptions', icon: CreditCard, badge: 'PLANS' },
   { id: 'deployments', label: 'Pairing & Deploy', icon: LinkIcon },
+  { id: 'autoreply-bot', label: 'Auto-Reply Bot', icon: MessageSquareText, badge: 'NEW' },
   { id: 'templates', label: 'YASHI PRO Template', icon: LayoutGrid },
   { id: 'wallet', label: 'Wallet', icon: Wallet },
   { id: 'pricing', label: 'Bank Transfer', icon: Tag },
