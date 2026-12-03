@@ -16,6 +16,7 @@ import {
   isAuthorizedAdminTenant,
   MASTER_GLORY_BUSINESS_TENANT,
 } from './autoOrderService';
+import { resolveDefaultPanelLogo } from '../shared/panelLogoCatalog';
 
 /**
  * DripClient Official Panel Reseller API Service (Server-Side Only)
@@ -675,7 +676,9 @@ export function buildProductsFromDripClientVariants(
         existing?.description && !DEFAULT_PLACEHOLDER_IDS.has(existing.id) && existing.source !== 'dripclient'
           ? existing.description
           : `${name} (${classified.subtitle}) — Available plans: ${daysSummary}`,
-      logoUrl: existing?.logoUrl || '',
+      logoUrl:
+        existing?.logoUrl ||
+        resolveDefaultPanelLogo(name, classified.category, classified.platform),
       inStock: anyInStock,
       verified: existing ? existing.verified : true,
       source: 'dripclient',

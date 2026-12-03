@@ -3218,6 +3218,12 @@ async function startServer() {
     res.send('google.com, pub-7061710490259174, DIRECT, f08c47fec0942fa0\n');
   });
 
+  // Always serve /assets directly from public/assets in both dev and production
+  const publicAssetsDir = path.resolve(rootDir, 'public', 'assets');
+  if (fs.existsSync(publicAssetsDir)) {
+    app.use('/assets', express.static(publicAssetsDir, { maxAge: '7d' }));
+  }
+
   // --- VITE DEV MIDDLEWARE OR PRODUCTION STATIC SERVING ---
   const isProduction = process.env.NODE_ENV === 'production';
   const distPath = path.resolve(rootDir, 'dist');

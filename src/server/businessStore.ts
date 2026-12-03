@@ -4,6 +4,7 @@ import {
   isAuthorizedAdminTenant,
   MASTER_GLORY_BUSINESS_TENANT,
 } from './autoOrderService';
+import { resolveDefaultPanelLogo } from '../shared/panelLogoCatalog';
 
 export type BusinessPlatform = 'android' | 'ios' | 'pc' | 'android_ios' | 'glory_bot';
 
@@ -343,7 +344,10 @@ function createDefaultProducts(): BusinessProduct[] {
       createdAt: now,
       updatedAt: now,
     },
-  ];
+  ].map((p) => ({
+    ...p,
+    logoUrl: p.logoUrl || resolveDefaultPanelLogo(p.name, p.category, p.platform),
+  }));
 }
 
 function sanitizeTenantId(userId: string): string {
@@ -487,10 +491,11 @@ export function getBusinessStore(
       );
       let upgradedFromMaster = false;
 
-      // Backfill empty packages on legacy default placeholder products so all panels show Hours/Days & Prices
+      // Backfill empty packages on legacy default placeholder products + auto-assign matching logos for all panels
       const defaultTemplates = createDefaultProducts();
       const defaultById = new Map(defaultTemplates.map((dp) => [dp.id, dp]));
       products = products.map((p) => {
+        let next = p;
         if (
           DEFAULT_PLACEHOLDER_IDS.has(p.id) &&
           (!Array.isArray(p.packages) || p.packages.length === 0) &&
@@ -499,15 +504,25 @@ export function getBusinessStore(
           const tpl = defaultById.get(p.id);
           if (tpl && Array.isArray(tpl.packages) && tpl.packages.length > 0) {
             upgradedFromMaster = true;
-            return {
-              ...p,
+            next = {
+              ...next,
               packages: tpl.packages,
               price: deriveDisplayPrice(p.price, tpl.packages),
               subtitle: p.subtitle && p.subtitle.includes('Plan') ? p.subtitle : tpl.subtitle,
             };
           }
         }
-        return p;
+        if (!next.logoUrl || !next.logoUrl.trim()) {
+          const matchedLogo = resolveDefaultPanelLogo(next.name, next.category, next.platform);
+          if (matchedLogo) {
+            upgradedFromMaster = true;
+            next = {
+              ...next,
+              logoUrl: matchedLogo,
+            };
+          }
+        }
+        return next;
       });
 
       if (
@@ -594,7 +609,10 @@ export function getBusinessStore(
         const tplRaw = fs.readFileSync(masterTemplatePath, 'utf-8');
         const tplParsed = JSON.parse(tplRaw);
         if (Array.isArray(tplParsed?.products) && tplParsed.products.length > 0) {
-          initialProducts = normalizeProductsWithCommands(tplParsed.products);
+          initialProducts = normalizeProductsWithCommands(tplParsed.products).map((p) => ({
+            ...p,
+            logoUrl: p.logoUrl || resolveDefaultPanelLogo(p.name, p.category, p.platform),
+          }));
         }
         if (Array.isArray(tplParsed?.categories) && tplParsed.categories.length > 0) {
           initialCategories = Array.from(new Set([...DEFAULT_CATEGORIES, ...tplParsed.categories]));
@@ -682,7 +700,9 @@ export function addBusinessProduct(
     packages: cleanPackages,
     subtitle: (input.subtitle || '').trim(),
     description: (input.description || '').trim(),
-    logoUrl: (input.logoUrl || '').trim(),
+    logoUrl:
+      (input.logoUrl || '').trim() ||
+      resolveDefaultPanelLogo(input.name, cleanCategory, input.platform || 'android'),
     inStock: input.inStock !== false,
     verified: input.verified !== false,
     createdAt: now,
@@ -770,9 +790,10 @@ export function saveBusinessAssetFromBase64(
 
 export function resolveLocalAssetPath(assetUrl: string): string | null {
   if (!assetUrl || typeof assetUrl !== 'string') return null;
+  const cleanUrl = assetUrl.split('?')[0].trim();
   const prefix = '/api/business-store/assets/';
-  if (assetUrl.startsWith(prefix)) {
-    const rel = assetUrl.slice(prefix.length);
+  if (cleanUrl.startsWith(prefix)) {
+    const rel = cleanUrl.slice(prefix.length);
     const parts = rel.split('/').filter(Boolean);
     if (parts.length === 2) {
       const safeTenant = parts[0].replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -781,6 +802,14 @@ export function resolveLocalAssetPath(assetUrl: string): string | null {
       if (fs.existsSync(fullPath)) {
         return fullPath;
       }
+    }
+  }
+  if (cleanUrl.startsWith('/assets/')) {
+    const publicRoot = path.resolve(process.cwd(), 'public');
+    const relPath = cleanUrl.replace(/^\/+/, '');
+    const fullPath = path.resolve(publicRoot, relPath);
+    if (fullPath.startsWith(publicRoot + path.sep) && fs.existsSync(fullPath)) {
+      return fullPath;
     }
   }
   return null;

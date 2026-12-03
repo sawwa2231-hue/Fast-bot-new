@@ -8447,8 +8447,8 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
           try {
             const sharp = (await import("sharp")).default;
             return await sharp(rawBuf)
-              .resize(800, 500, { fit: "inside", withoutEnlargement: true })
-              .jpeg({ quality: 85 })
+              .resize(1280, 720, { fit: "inside", withoutEnlargement: true })
+              .jpeg({ quality: 92, mozjpeg: true })
               .toBuffer();
           } catch {
             return rawBuf;
@@ -8489,8 +8489,8 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
           try {
             const sharp = (await import("sharp")).default;
             const thumbBuf = await sharp(rawBuf)
-              .resize(240, 150, { fit: "cover", position: "center" })
-              .jpeg({ quality: 65, mozjpeg: true })
+              .resize(440, 248, { fit: "cover", position: "center" })
+              .jpeg({ quality: 78, mozjpeg: true })
               .toBuffer();
             const uri = `data:image/jpeg;base64,${thumbBuf.toString("base64")}`;
             if (this.businessThumbCache.size > 150) {
@@ -9941,13 +9941,14 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
     }
 
     const body = [
+      `━━━━━━━━━━━━━━━━━━━━`,
       `📂 *Category:* ${product.category}`,
       `📱 *Platform:* ${this.formatBusinessPlatformLabel(product.platform)}`,
       `📦 *Status:* ${statusText}`,
       product.subtitle ? `🏷️ *Info:* ${product.subtitle}` : "",
-      ``,
+      `━━━━━━━━━━━━━━━━━━━━`,
       this.formatBusinessPackagesLines(product),
-      product.description ? `\n📝 ${product.description}` : "",
+      product.description ? `\n📝 *Details:*\n${product.description}` : "",
       product.inStock && packages.length > 0
         ? `\n👇 *පහත Buttons වලින් හෝ අංකය (1, 2, 3...) Reply කර ඔබට අවශ්‍ය පැය / දවස් පැකේජය තෝරන්න:*`
         : "",

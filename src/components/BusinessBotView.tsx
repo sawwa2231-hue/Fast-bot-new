@@ -37,6 +37,9 @@ import {
   KeyRound,
   Send,
   Wallet,
+  Eye,
+  Maximize2,
+  Search,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -47,6 +50,7 @@ import { normalizeWhatsAppNumber } from '../utils/phone';
 import { BusinessPayPanel } from './BusinessPayPanel';
 import { AutoOrderManagementView } from './AutoOrderManagementView';
 import { downloadPayApkViaBlob, sendPayApkToWhatsApp } from '../utils/apkDownload';
+import { PANEL_LOGO_PRESETS, resolveDefaultPanelLogo } from '../shared/panelLogoCatalog';
 
 type BusinessPlatform = 'android' | 'ios' | 'pc' | 'android_ios' | 'glory_bot';
 
@@ -225,6 +229,9 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
   const [isSavingStore, setIsSavingStore] = useState(false);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('ALL');
   const [selectedPlatformFilter, setSelectedPlatformFilter] = useState<string>('ALL');
+  const [catalogSearch, setCatalogSearch] = useState<string>('');
+  const [detailModalProduct, setDetailModalProduct] = useState<BusinessProduct | null>(null);
+  const [copiedCommandId, setCopiedCommandId] = useState<string | null>(null);
 
   // Inline quick price / days edit
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
@@ -1101,7 +1108,14 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
   const filteredProducts = (store?.products || []).filter((p) => {
     const catOk = selectedCategoryFilter === 'ALL' || p.category === selectedCategoryFilter;
     const platOk = selectedPlatformFilter === 'ALL' || p.platform === selectedPlatformFilter;
-    return catOk && platOk;
+    const q = catalogSearch.trim().toLowerCase();
+    const searchOk =
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q) ||
+      (p.subtitle || '').toLowerCase().includes(q) ||
+      (p.command || '').toLowerCase().includes(q);
+    return catOk && platOk && searchOk;
   });
 
   const orderedCategoriesToDisplay = Array.from(
@@ -1710,11 +1724,33 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
 
           {/* Category & Platform Filter Bar (Inspired by Screenshots) */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
-                <Tag className="w-4 h-4 text-fuchsia-400" />
-                <span>Products &amp; Categories ({filteredProducts.length})</span>
-              </h2>
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
+                <h2 className="text-sm sm:text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-fuchsia-400" />
+                  <span>Products &amp; Categories ({filteredProducts.length})</span>
+                </h2>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={catalogSearch}
+                    onChange={(e) => setCatalogSearch(e.target.value)}
+                    placeholder="Search panels..."
+                    className="w-44 sm:w-56 bg-[#101726] border border-[#22304a] focus:border-fuchsia-400/70 rounded-xl pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                  />
+                  {catalogSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogSearch('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                      aria-label="Clear search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
                 {[
@@ -1808,340 +1844,412 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
                       <div className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-fuchsia-500/50 to-fuchsia-500/20" />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {items.map((prod) => (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                      {items.map((prod) => {
+                        const resolvedBanner =
+                          prod.logoUrl ||
+                          resolveDefaultPanelLogo(prod.name, prod.category, prod.platform);
+                        return (
                         <div
                           key={prod.id}
-                          className={`rounded-2xl bg-[#0d1322] border p-3.5 space-y-3 transition-all shadow-lg ${
+                          className={`group/card rounded-2xl overflow-hidden bg-[#0c1220] border transition-all duration-200 shadow-[0_12px_32px_rgba(0,0,0,0.45)] flex flex-col ${
                             prod.inStock
-                              ? 'border-[#252d47] hover:border-fuchsia-500/60'
-                              : 'border-rose-500/40 bg-[#140e18]'
+                              ? 'border-[#232f4a] hover:border-fuchsia-400/60 hover:-translate-y-0.5'
+                              : 'border-rose-500/45 bg-[#140d18]'
                           }`}
                         >
-                          {/* Top Row: Platform + Title + Verified + Stock Badge */}
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div className="w-8 h-8 rounded-xl bg-[#161e33] border border-[#273352] flex items-center justify-center shrink-0">
-                                {prod.platform === 'glory_bot' ? (
-                                  <Flame className="w-4 h-4 text-amber-400" />
-                                ) : prod.platform === 'pc' ? (
-                                  <Monitor className="w-4 h-4 text-cyan-400" />
-                                ) : (
-                                  <Smartphone className="w-4 h-4 text-fuchsia-400" />
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <h3 className="text-xs sm:text-sm font-extrabold text-white truncate">
-                                  {prod.name}
-                                </h3>
-                                <div className="flex items-center gap-1.5 text-[10px] flex-wrap">
-                                  <span className="text-emerald-400 font-semibold">
-                                    ✓ Verified
-                                  </span>
-                                  <span className="text-slate-500">•</span>
-                                  <span className="text-slate-400">
-                                    {PLATFORM_LABELS[prod.platform] || prod.platform}
-                                  </span>
-                                  {prod.command && (
-                                    <>
-                                      <span className="text-slate-500">•</span>
-                                      <span className="px-1.5 py-0.2 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 font-mono font-bold">
-                                        {prod.command}
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            <span
-                              className={`shrink-0 px-2 py-0.5 rounded-full text-[9px] font-mono font-black uppercase border ${
-                                prod.inStock
-                                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
-                                  : 'bg-rose-500/20 text-rose-300 border-rose-500/50'
-                              }`}
+                          {/* Large Full-Bleed 16:9 High-Res Panel Poster */}
+                          <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#070b14] border-b border-[#1c2640]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundFX.playClick();
+                                setDetailModalProduct(prod);
+                              }}
+                              className="block w-full h-full cursor-pointer text-left focus:outline-none"
+                              title="Click to view full-size poster & details"
                             >
-                              {prod.inStock ? 'IN STOCK' : 'OUT OF STOCK'}
-                            </span>
-                          </div>
-
-                          {/* Product Logo / Banner Preview + Quick Upload */}
-                          <div className="relative h-32 rounded-xl overflow-hidden bg-[#131a2c] border border-[#222c46] flex items-center justify-center group">
-                            {prod.logoUrl ? (
-                              <img
-                                src={prod.logoUrl}
-                                alt={prod.name}
-                                className={`w-full h-full object-cover ${
-                                  !prod.inStock ? 'opacity-45 grayscale-[40%]' : ''
-                                }`}
-                              />
-                            ) : (
-                              <div className="flex flex-col items-center justify-center text-slate-500 space-y-1">
-                                <ImageIcon className="w-7 h-7 opacity-40" />
-                                <span className="text-[10px]">No Logo Added</span>
-                              </div>
-                            )}
+                              {resolvedBanner ? (
+                                <img
+                                  src={resolvedBanner}
+                                  alt={prod.name}
+                                  loading="lazy"
+                                  className={`w-full h-full object-cover transition-transform duration-300 group-hover/card:scale-[1.03] ${
+                                    !prod.inStock ? 'opacity-45 grayscale-[35%]' : ''
+                                  }`}
+                                />
+                              ) : (
+                                <div className="w-full h-full flex flex-col items-center justify-center text-slate-500 space-y-1.5">
+                                  <ImageIcon className="w-9 h-9 opacity-40" />
+                                  <span className="text-xs font-medium">No Logo Added</span>
+                                </div>
+                              )}
+                            </button>
 
                             {!prod.inStock && (
-                              <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
-                                <span className="px-3 py-1 rounded-lg bg-rose-600/90 text-white text-[11px] font-black uppercase tracking-widest shadow-lg">
+                              <div className="absolute inset-0 bg-black/50 flex items-center justify-center pointer-events-none">
+                                <span className="px-4 py-1.5 rounded-lg bg-rose-600/95 text-white text-xs font-black uppercase tracking-widest shadow-xl">
                                   OUT OF STOCK
                                 </span>
                               </div>
                             )}
 
-                            <label className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-fuchsia-600 text-white text-[10px] font-bold border border-white/20 cursor-pointer transition-colors backdrop-blur-sm">
-                              <Upload className="w-3 h-3" />
-                              <span>{prod.logoUrl ? 'Change Logo' : 'Add Logo'}</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleQuickProductLogoUpload(prod, e)}
-                                className="hidden"
-                              />
-                            </label>
-                          </div>
-
-                          {/* Subtitle */}
-                          {prod.subtitle && (
-                            <div className="inline-block px-2 py-0.5 rounded-md bg-[#161f34] border border-[#25314d] text-[10px] text-slate-300 font-medium">
-                              {prod.subtitle}
-                            </div>
-                          )}
-
-                          {/* Days & Price Packages Section with Inline Multi-Day Editor */}
-                          <div className="pt-2 border-t border-[#1b2339] space-y-2">
-                            {editingPriceId === prod.id ? (
-                              <div className="p-2.5 rounded-xl bg-[#0a101d] border border-cyan-500/40 space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-[10px] font-bold text-cyan-300 uppercase flex items-center gap-1">
-                                    <Calendar className="w-3 h-3" />
-                                    <span>Days &amp; Key Prices</span>
-                                  </span>
-                                  <div className="flex items-center gap-1">
-                                    {['1 Day', '7 Days', '30 Days'].map((preset) => (
-                                      <button
-                                        key={preset}
-                                        type="button"
-                                        onClick={() =>
-                                          setPackagesDraft((prev) => [
-                                            ...prev,
-                                            { id: createPkgId(), days: preset, price: prod.price || '$0.50' },
-                                          ])
-                                        }
-                                        className="px-1.5 py-0.5 rounded bg-fuchsia-500/15 hover:bg-fuchsia-500/30 border border-fuchsia-500/40 text-[9px] font-bold text-fuchsia-200 cursor-pointer"
-                                      >
-                                        +{preset}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                {packagesDraft.length === 0 ? (
-                                  <div className="flex items-center gap-1.5">
-                                    <input
-                                      type="text"
-                                      value={priceDraft}
-                                      onChange={(e) => setPriceDraft(e.target.value)}
-                                      placeholder="Price (e.g. $0.50)"
-                                      className="flex-1 bg-[#162036] border border-emerald-400/60 rounded-lg px-2 py-1 text-xs font-mono font-bold text-emerald-300 focus:outline-none"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPackagesDraft([
-                                          { id: createPkgId(), days: '1 Day', price: priceDraft || prod.price || '$0.50' },
-                                        ])
-                                      }
-                                      className="px-2 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/50 text-fuchsia-200 text-[10px] font-bold cursor-pointer"
-                                    >
-                                      + Add Days
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <div className="space-y-1.5">
-                                    {packagesDraft.map((pk, idx) => (
-                                      <div key={pk.id || idx} className="flex items-center gap-1.5">
-                                        <input
-                                          type="text"
-                                          value={pk.days}
-                                          onChange={(e) => {
-                                            const val = e.target.value;
-                                            setPackagesDraft((prev) =>
-                                              prev.map((item, i) => (i === idx ? { ...item, days: val } : item))
-                                            );
-                                          }}
-                                          placeholder="Days (e.g. 7 Days)"
-                                          className="w-24 bg-[#162036] border border-[#2a3a5e] rounded-lg px-2 py-1 text-[11px] text-white focus:outline-none focus:border-cyan-400"
-                                        />
-                                        <input
-                                          type="text"
-                                          value={pk.price}
-                                          onChange={(e) => {
-                                            const val = e.target.value;
-                                            setPackagesDraft((prev) =>
-                                              prev.map((item, i) => (i === idx ? { ...item, price: val } : item))
-                                            );
-                                          }}
-                                          placeholder="Price ($2.00)"
-                                          className="flex-1 min-w-0 bg-[#162036] border border-emerald-500/40 rounded-lg px-2 py-1 text-[11px] font-mono font-bold text-emerald-300 focus:outline-none focus:border-emerald-400"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setPackagesDraft((prev) => prev.filter((_, i) => i !== idx))
-                                          }
-                                          className="p-1 rounded-lg text-rose-400 hover:bg-rose-500/20 cursor-pointer"
-                                          title="Remove row"
-                                        >
-                                          <X className="w-3.5 h-3.5" />
-                                        </button>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-
-                                <div className="flex items-center justify-between gap-1.5 pt-1">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPackagesDraft((prev) => [
-                                        ...prev,
-                                        { id: createPkgId(), days: '', price: '' },
-                                      ])
-                                    }
-                                    className="px-2 py-1 rounded-lg bg-[#162036] hover:bg-[#1e2c48] border border-[#2b3b5e] text-slate-300 text-[10px] font-bold cursor-pointer"
-                                  >
-                                    + Custom Row
-                                  </button>
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingPriceId(null)}
-                                      className="px-2 py-1 text-slate-400 hover:text-white text-[10px] cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSaveInlinePrice(prod)}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-black cursor-pointer"
-                                    >
-                                      Save Prices
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="space-y-1.5">
-                                {Array.isArray(prod.packages) && prod.packages.length > 0 ? (
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {prod.packages.map((pk) => (
-                                      <div
-                                        key={pk.id}
-                                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] ${
-                                          pk.inStock === false
-                                            ? 'bg-rose-950/30 border-rose-500/30 opacity-60 line-through'
-                                            : 'bg-[#131d33] border-[#243252]'
-                                        }`}
-                                      >
-                                        <span className="text-slate-300 font-semibold">{pk.days}:</span>
-                                        <span className="text-emerald-400 font-mono font-black">{pk.price}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <span className="text-sm font-black text-emerald-400 font-mono block">
-                                    {prod.price}
-                                  </span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    soundFX.playClick();
-                                    setEditingPriceId(prod.id);
-                                    setPriceDraft(prod.price);
-                                    setPackagesDraft(
-                                      Array.isArray(prod.packages)
-                                        ? prod.packages.map((pk) => ({ ...pk }))
-                                        : []
-                                    );
-                                  }}
-                                  className="inline-flex items-center gap-1 text-[10px] text-cyan-400 hover:text-cyan-300 underline font-semibold cursor-pointer"
-                                >
-                                  <Calendar className="w-3 h-3" />
-                                  <span>
-                                    {Array.isArray(prod.packages) && prod.packages.length > 0
-                                      ? 'Edit Days & Prices'
-                                      : '+ Add Days & Prices'}
-                                  </span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Product Action Bar: Stock Toggle, Edit, Delete */}
-                          <div className="grid grid-cols-3 gap-1.5 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStock(prod)}
-                              className={`py-2 px-2 rounded-xl text-[10px] font-bold flex items-center justify-center gap-1 border cursor-pointer transition-colors ${
-                                prod.inStock
-                                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
-                                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
-                              }`}
-                            >
-                              {prod.inStock ? (
-                                <>
-                                  <PackageX className="w-3 h-3" />
-                                  <span>Set OOS</span>
-                                </>
-                              ) : (
-                                <>
-                                  <PackageCheck className="w-3 h-3" />
-                                  <span>Restock</span>
-                                </>
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => openEditProductModal(prod)}
-                              className="py-2 px-2 rounded-xl bg-[#182238] hover:bg-[#22304d] border border-[#2a3859] text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                            >
-                              <Edit3 className="w-3 h-3 text-cyan-400" />
-                              <span>Edit</span>
-                            </button>
-
-                            {confirmDeleteProdId === prod.id ? (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteProduct(prod)}
-                                className="py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black cursor-pointer"
+                            {/* Top-right Stock Indicator */}
+                            <div className="absolute top-3 right-3 pointer-events-none">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-mono font-black uppercase backdrop-blur-md border shadow-md ${
+                                  prod.inStock
+                                    ? 'bg-slate-950/80 text-emerald-400 border-emerald-400/40'
+                                    : 'bg-rose-950/90 text-rose-200 border-rose-400/50'
+                                }`}
                               >
-                                Confirm
-                              </button>
-                            ) : (
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    prod.inStock ? 'bg-emerald-400' : 'bg-rose-400'
+                                  }`}
+                                />
+                                {prod.inStock ? 'IN STOCK' : 'OUT OF STOCK'}
+                              </span>
+                            </div>
+
+                            {/* Bottom-left Quick Fullscreen View + Bottom-right Logo Upload */}
+                            <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2 pointer-events-none">
                               <button
                                 type="button"
                                 onClick={() => {
                                   soundFX.playClick();
-                                  setConfirmDeleteProdId(prod.id);
-                                  setTimeout(() => {
-                                    setConfirmDeleteProdId((prev) =>
-                                      prev === prod.id ? null : prev
-                                    );
-                                  }, 4000);
+                                  setDetailModalProduct(prod);
                                 }}
-                                className="py-2 px-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/80 hover:bg-cyan-600 text-slate-100 text-[11px] font-bold border border-white/15 backdrop-blur-md transition-colors cursor-pointer"
                               >
-                                <Trash2 className="w-3 h-3" />
-                                <span>Remove</span>
+                                <Maximize2 className="w-3.5 h-3.5" />
+                                <span>Full View</span>
                               </button>
-                            )}
+
+                              <label className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/80 hover:bg-fuchsia-600 text-white text-[11px] font-bold border border-white/15 cursor-pointer transition-colors backdrop-blur-md">
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>{prod.logoUrl ? 'Change Logo' : 'Add Logo'}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={(e) => handleQuickProductLogoUpload(prod, e)}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* Card Body: Spacious, Crisp Hierarchy */}
+                          <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between space-y-4">
+                            <div className="space-y-2.5">
+                              {/* Title & Starting Price Row */}
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 space-y-1">
+                                  <h3 className="text-base sm:text-lg font-black text-white leading-snug tracking-tight">
+                                    {prod.name}
+                                  </h3>
+                                  <div className="flex items-center gap-2 text-xs text-slate-400 flex-wrap">
+                                    <span className="text-emerald-400 font-semibold">✓ Verified</span>
+                                    <span className="text-slate-600">·</span>
+                                    <span className="inline-flex items-center gap-1 text-slate-300 font-medium">
+                                      {prod.platform === 'glory_bot' ? (
+                                        <Flame className="w-3.5 h-3.5 text-amber-400" />
+                                      ) : prod.platform === 'pc' ? (
+                                        <Monitor className="w-3.5 h-3.5 text-cyan-400" />
+                                      ) : (
+                                        <Smartphone className="w-3.5 h-3.5 text-fuchsia-400" />
+                                      )}
+                                      {PLATFORM_LABELS[prod.platform] || prod.platform}
+                                    </span>
+                                    {prod.command && (
+                                      <>
+                                        <span className="text-slate-600">·</span>
+                                        <span className="font-mono font-bold text-cyan-300">
+                                          {prod.command}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0">
+                                  <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                    Starts at
+                                  </div>
+                                  <div className="text-base sm:text-lg font-mono font-black text-emerald-400 tabular-nums">
+                                    {prod.price}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Subtitle / Short Details */}
+                              {(prod.subtitle || prod.description) && (
+                                <p className="text-xs text-slate-300/90 leading-relaxed line-clamp-2">
+                                  {prod.description || prod.subtitle}
+                                </p>
+                              )}
+
+                              {/* Days & Price Packages Grid with Inline Multi-Day Editor */}
+                              <div className="pt-3 border-t border-[#1b253d] space-y-2.5">
+                                {editingPriceId === prod.id ? (
+                                  <div className="p-3 rounded-xl bg-[#090f1d] border border-cyan-500/40 space-y-2.5">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                      <span className="text-[11px] font-bold text-cyan-300 uppercase flex items-center gap-1.5">
+                                        <Calendar className="w-3.5 h-3.5" />
+                                        <span>Days &amp; Key Prices</span>
+                                      </span>
+                                      <div className="flex items-center gap-1">
+                                        {['1 Day', '7 Days', '30 Days'].map((preset) => (
+                                          <button
+                                            key={preset}
+                                            type="button"
+                                            onClick={() =>
+                                              setPackagesDraft((prev) => [
+                                                ...prev,
+                                                { id: createPkgId(), days: preset, price: prod.price || '$0.50' },
+                                              ])
+                                            }
+                                            className="px-2 py-0.5 rounded bg-fuchsia-500/15 hover:bg-fuchsia-500/30 border border-fuchsia-500/40 text-[10px] font-bold text-fuchsia-200 cursor-pointer"
+                                          >
+                                            +{preset}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+
+                                    {packagesDraft.length === 0 ? (
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="text"
+                                          value={priceDraft}
+                                          onChange={(e) => setPriceDraft(e.target.value)}
+                                          placeholder="Price (e.g. $0.50)"
+                                          className="flex-1 bg-[#162036] border border-emerald-400/60 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-emerald-300 focus:outline-none"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPackagesDraft([
+                                              { id: createPkgId(), days: '1 Day', price: priceDraft || prod.price || '$0.50' },
+                                            ])
+                                          }
+                                          className="px-2.5 py-1.5 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/50 text-fuchsia-200 text-[11px] font-bold cursor-pointer"
+                                        >
+                                          + Add Days
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1.5">
+                                        {packagesDraft.map((pk, idx) => (
+                                          <div key={pk.id || idx} className="flex items-center gap-1.5">
+                                            <input
+                                              type="text"
+                                              value={pk.days}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                setPackagesDraft((prev) =>
+                                                  prev.map((item, i) => (i === idx ? { ...item, days: val } : item))
+                                                );
+                                              }}
+                                              placeholder="Days (e.g. 7 Days)"
+                                              className="w-28 bg-[#162036] border border-[#2a3a5e] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400"
+                                            />
+                                            <input
+                                              type="text"
+                                              value={pk.price}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                setPackagesDraft((prev) =>
+                                                  prev.map((item, i) => (i === idx ? { ...item, price: val } : item))
+                                                );
+                                              }}
+                                              placeholder="Price ($2.00)"
+                                              className="flex-1 min-w-0 bg-[#162036] border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-emerald-300 focus:outline-none focus:border-emerald-400"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setPackagesDraft((prev) => prev.filter((_, i) => i !== idx))
+                                              }
+                                              className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                                              title="Remove row"
+                                            >
+                                              <X className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    <div className="flex items-center justify-between gap-2 pt-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPackagesDraft((prev) => [
+                                            ...prev,
+                                            { id: createPkgId(), days: '', price: '' },
+                                          ])
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-[#162036] hover:bg-[#1e2c48] border border-[#2b3b5e] text-slate-300 text-[11px] font-bold cursor-pointer"
+                                      >
+                                        + Custom Row
+                                      </button>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingPriceId(null)}
+                                          className="px-2.5 py-1 text-slate-400 hover:text-white text-[11px] cursor-pointer"
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSaveInlinePrice(prod)}
+                                          className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black cursor-pointer"
+                                        >
+                                          Save Prices
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                        Key Duration &amp; Prices
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          soundFX.playClick();
+                                          setEditingPriceId(prod.id);
+                                          setPriceDraft(prod.price);
+                                          setPackagesDraft(
+                                            Array.isArray(prod.packages)
+                                              ? prod.packages.map((pk) => ({ ...pk }))
+                                              : []
+                                          );
+                                        }}
+                                        className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold cursor-pointer"
+                                      >
+                                        <Calendar className="w-3 h-3" />
+                                        <span>
+                                          {Array.isArray(prod.packages) && prod.packages.length > 0
+                                            ? 'Edit Prices'
+                                            : '+ Add Plans'}
+                                        </span>
+                                      </button>
+                                    </div>
+
+                                    {Array.isArray(prod.packages) && prod.packages.length > 0 ? (
+                                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                        {prod.packages.map((pk) => (
+                                          <div
+                                            key={pk.id}
+                                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+                                              pk.inStock === false
+                                                ? 'bg-rose-950/25 border-rose-500/30 opacity-60 line-through'
+                                                : 'bg-[#121c30] border-[#223152]'
+                                            }`}
+                                          >
+                                            <span className="text-slate-200 font-semibold truncate">
+                                              {pk.days}
+                                            </span>
+                                            <span className="text-emerald-400 font-mono font-black tabular-nums shrink-0">
+                                              {pk.price}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <div className="px-3 py-2 rounded-xl bg-[#121c30] border border-[#223152] flex items-center justify-between text-xs">
+                                        <span className="text-slate-300 font-medium">Standard Key</span>
+                                        <span className="text-sm font-black text-emerald-400 font-mono">
+                                          {prod.price}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Clean 4-Action Bar: Details, Stock Toggle, Edit, Delete */}
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#192338]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundFX.playClick();
+                                  setDetailModalProduct(prod);
+                                }}
+                                className="py-2 px-2.5 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-500/40 text-fuchsia-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Details</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStock(prod)}
+                                className={`py-2 px-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 border cursor-pointer transition-colors ${
+                                  prod.inStock
+                                    ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
+                                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                                }`}
+                              >
+                                {prod.inStock ? (
+                                  <>
+                                    <PackageX className="w-3.5 h-3.5" />
+                                    <span>Set OOS</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <PackageCheck className="w-3.5 h-3.5" />
+                                    <span>Restock</span>
+                                  </>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => openEditProductModal(prod)}
+                                className="py-2 px-2.5 rounded-xl bg-[#182238] hover:bg-[#22304d] border border-[#2a3859] text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Edit3 className="w-3.5 h-3.5 text-cyan-400" />
+                                <span>Edit</span>
+                              </button>
+
+                              {confirmDeleteProdId === prod.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteProduct(prod)}
+                                  className="py-2 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundFX.playClick();
+                                    setConfirmDeleteProdId(prod.id);
+                                    setTimeout(() => {
+                                      setConfirmDeleteProdId((prev) =>
+                                        prev === prod.id ? null : prev
+                                      );
+                                    }, 4000);
+                                  }}
+                                  className="py-2 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/35 text-rose-300 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -2955,7 +3063,7 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
                   </div>
 
                   {prodLogoUrl && (
-                    <div className="h-28 rounded-xl overflow-hidden border border-[#24324c] bg-[#131b2c]">
+                    <div className="aspect-[16/9] w-full rounded-xl overflow-hidden border border-[#24324c] bg-[#070b14]">
                       <img
                         src={prodLogoUrl}
                         alt="Product preview"
@@ -2963,6 +3071,47 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
                       />
                     </div>
                   )}
+
+                  {/* Built-in Uploaded Panel Banner Gallery Picker */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[11px] font-semibold text-slate-400">
+                      Quick Select Panel Banner ({PANEL_LOGO_PRESETS.length})
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
+                      {PANEL_LOGO_PRESETS.map((preset) => {
+                        const isSelected = prodLogoUrl === preset.url;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              soundFX.playClick();
+                              setProdLogoBase64('');
+                              setProdLogoUrl(preset.url);
+                            }}
+                            className={`group rounded-lg overflow-hidden border text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? 'border-fuchsia-400 ring-2 ring-fuchsia-500/50'
+                                : 'border-[#22304a] hover:border-cyan-400/70'
+                            }`}
+                            title={preset.label}
+                          >
+                            <div className="aspect-[16/9] w-full bg-[#070b14] overflow-hidden">
+                              <img
+                                src={preset.url}
+                                alt={preset.label}
+                                loading="lazy"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="px-1.5 py-1 bg-[#11192a] text-[9px] font-bold text-slate-200 truncate">
+                              {preset.brand}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   <input
                     type="text"
@@ -3000,6 +3149,205 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
             </motion.div>
           </div>
         )}
+      </AnimatePresence>
+
+      {/* FULL-SIZE PANEL PHOTO & DETAILS LIGHTBOX MODAL */}
+      <AnimatePresence>
+        {detailModalProduct && (() => {
+          const modalBanner =
+            detailModalProduct.logoUrl ||
+            resolveDefaultPanelLogo(
+              detailModalProduct.name,
+              detailModalProduct.category,
+              detailModalProduct.platform
+            );
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md"
+              onClick={() => setDetailModalProduct(null)}
+            >
+              <motion.div
+                initial={{ scale: 0.95, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.95, opacity: 0 }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-4xl rounded-3xl bg-[#0c1220] border border-fuchsia-500/40 overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.85)] max-h-[92vh] flex flex-col"
+              >
+                {/* Modal Top Bar */}
+                <div className="flex items-center justify-between gap-3 px-5 py-3.5 bg-[#090e1a] border-b border-[#1c2640]">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-widest text-fuchsia-300">
+                      {detailModalProduct.category}
+                    </div>
+                    <h3 className="text-base sm:text-xl font-black text-white truncate">
+                      {detailModalProduct.name}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailModalProduct(null)}
+                    className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-[#19233a] cursor-pointer shrink-0"
+                    aria-label="Close panel details"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Scrollable Body: Large Crisp Poster + Structured Details */}
+                <div className="overflow-y-auto flex-1">
+                  {/* Large Uncropped High-Res Poster */}
+                  <div className="w-full bg-[#050811] border-b border-[#1b253d] flex items-center justify-center">
+                    {modalBanner ? (
+                      <img
+                        src={modalBanner}
+                        alt={detailModalProduct.name}
+                        className="w-full max-h-[56vh] object-contain block"
+                      />
+                    ) : (
+                      <div className="py-16 flex flex-col items-center text-slate-500 gap-2">
+                        <ImageIcon className="w-12 h-12 opacity-40" />
+                        <span className="text-sm">No Logo Added</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Clean Panel Details Grid */}
+                  <div className="p-5 sm:p-6 space-y-5">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-2.5 flex-wrap text-xs sm:text-sm text-slate-300">
+                        <span className="text-emerald-400 font-bold">✓ Verified Panel</span>
+                        <span className="text-slate-600">·</span>
+                        <span className="font-semibold text-white">
+                          {PLATFORM_LABELS[detailModalProduct.platform] || detailModalProduct.platform}
+                        </span>
+                        <span className="text-slate-600">·</span>
+                        <span
+                          className={`font-mono font-black uppercase text-xs ${
+                            detailModalProduct.inStock ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {detailModalProduct.inStock ? '● IN STOCK' : '● OUT OF STOCK'}
+                        </span>
+                      </div>
+
+                      {detailModalProduct.command && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playClick();
+                            navigator.clipboard?.writeText(detailModalProduct.command || '').catch(() => {});
+                            setCopiedCommandId(detailModalProduct.id);
+                            setTimeout(() => setCopiedCommandId(null), 2000);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 font-mono text-xs font-bold cursor-pointer"
+                        >
+                          {copiedCommandId === detailModalProduct.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>Copied {detailModalProduct.command}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Command: {detailModalProduct.command}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {(detailModalProduct.subtitle || detailModalProduct.description) && (
+                      <div className="p-4 rounded-2xl bg-[#10182b] border border-[#1f2c48] space-y-1.5">
+                        {detailModalProduct.subtitle && (
+                          <div className="text-xs font-bold text-fuchsia-300">
+                            {detailModalProduct.subtitle}
+                          </div>
+                        )}
+                        {detailModalProduct.description && (
+                          <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-line">
+                            {detailModalProduct.description}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* All Days / Hours & Prices Packages */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                          <Calendar className="w-4 h-4 text-cyan-400" />
+                          <span>Available Key Durations &amp; Prices</span>
+                        </h4>
+                        <span className="text-xs font-mono font-bold text-emerald-400">
+                          Starting from {detailModalProduct.price}
+                        </span>
+                      </div>
+
+                      {Array.isArray(detailModalProduct.packages) && detailModalProduct.packages.length > 0 ? (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                          {detailModalProduct.packages.map((pk) => (
+                            <div
+                              key={pk.id}
+                              className={`p-3 rounded-xl border flex flex-col justify-between gap-1 ${
+                                pk.inStock === false
+                                  ? 'bg-rose-950/25 border-rose-500/35 opacity-60'
+                                  : 'bg-[#121c30] border-[#25365a]'
+                              }`}
+                            >
+                              <div className="text-xs font-bold text-slate-200">{pk.days}</div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-base font-mono font-black text-emerald-400 tabular-nums">
+                                  {pk.price}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-bold uppercase ${
+                                    pk.inStock === false ? 'text-rose-400' : 'text-emerald-400/80'
+                                  }`}
+                                >
+                                  {pk.inStock === false ? 'OOS' : 'Ready'}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="p-4 rounded-xl bg-[#121c30] border border-[#25365a] flex items-center justify-between">
+                          <span className="text-sm font-semibold text-slate-200">Standard Panel Key</span>
+                          <span className="text-lg font-mono font-black text-emerald-400">
+                            {detailModalProduct.price}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Modal Footer Actions */}
+                <div className="px-5 py-3.5 bg-[#090e1a] border-t border-[#1c2640] flex items-center justify-end gap-2.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailModalProduct;
+                      setDetailModalProduct(null);
+                      openEditProductModal(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 text-xs font-bold cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit Panel / Logo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailModalProduct(null)}
+                    className="px-5 py-2 rounded-xl bg-[#19233a] hover:bg-[#233150] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
       </AnimatePresence>
     </div>
   );

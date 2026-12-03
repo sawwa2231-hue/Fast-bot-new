@@ -5143,12 +5143,12 @@ export function calculateBusinessCatalogHtmlHeight(
       const maxPkgs = Math.max(...pair.map((p) => (Array.isArray(p.packages) ? p.packages.length : 1)), 1);
       const hasImg = pair.some((p) => Boolean(p.imageDataUri));
       const pkgRows = Math.ceil(Math.min(maxPkgs, 10) / 2);
-      const rowH = (hasImg ? 186 : 148) + pkgRows * 24;
+      const rowH = (hasImg ? 232 : 154) + pkgRows * 25;
       totalHeight += rowH + 10;
     }
     totalHeight += 12;
   }
-  return Math.max(1200, Math.min(6400, totalHeight));
+  return Math.max(1200, Math.min(8600, totalHeight));
 }
 
 export function generateBusinessCatalogHtmlApp(options: {
@@ -5438,12 +5438,13 @@ export function generateBusinessCatalogHtmlApp(options: {
   }
   .card-img-wrap {
     width: 100%;
-    height: 68px;
-    border-radius: 8px;
+    aspect-ratio: 16 / 9;
+    border-radius: 9px;
     overflow: hidden;
-    background: #0d081d;
-    border: 1px solid rgba(168, 85, 247, 0.32);
-    margin-bottom: 6px;
+    background: #090614;
+    border: 1px solid rgba(168, 85, 247, 0.42);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    margin-bottom: 7px;
   }
   .card-img {
     width: 100%;
@@ -5452,11 +5453,11 @@ export function generateBusinessCatalogHtmlApp(options: {
     display: block;
   }
   .panel-name {
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 900;
     color: #ffffff;
     line-height: 1.24;
-    margin-bottom: 2px;
+    margin-bottom: 3px;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
