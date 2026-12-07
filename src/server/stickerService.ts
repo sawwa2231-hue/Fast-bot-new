@@ -27,19 +27,23 @@ export function addExifToWebp(
   webpBuffer: Buffer,
   packName = DEFAULT_PACK,
   author = DEFAULT_AUTHOR,
-  emojis: string[] = ["✨", "🤖"]
+  emojis: string[] = ["✨", "🤖"],
+  soundSha256?: string | null
 ): Buffer {
   if (!webpBuffer || webpBuffer.length < 16) return webpBuffer;
   if (webpBuffer.toString("ascii", 0, 4) !== "RIFF" || webpBuffer.toString("ascii", 8, 12) !== "WEBP") {
     return webpBuffer;
   }
 
-  const jsonObj = {
+  const jsonObj: Record<string, any> = {
     "sticker-pack-id": `yashi.halls.${crypto.randomBytes(6).toString("hex")}`,
     "sticker-pack-name": (packName || DEFAULT_PACK).slice(0, 64),
     "sticker-pack-publisher": (author || DEFAULT_AUTHOR).slice(0, 64),
     emojis,
   };
+  if (soundSha256) {
+    jsonObj["sound-sha256"] = soundSha256;
+  }
   const jsonBuf = Buffer.from(JSON.stringify(jsonObj), "utf8");
 
   // WhatsApp WebP EXIF TIFF header
@@ -166,23 +170,33 @@ export async function imageToSticker(
   return addExifToWebp(webp, packName, author);
 }
 
+export interface SoundStickerAssets {
+  webpBuffer: Buffer;
+  audioBuffer: Buffer | null;
+  audioSha256B64: string | null;
+  durationSeconds: number;
+  hasAudio: boolean;
+}
+
 /**
- * Converts a short video or GIF buffer into an animated 512x512 WhatsApp WebP sticker.
+ * Converts a short video or GIF buffer into an animated 512x512 WhatsApp WebP sticker
+ * AND extracts a synced mono 48kHz Ogg/Opus audio clip when an audio stream exists.
  */
-export async function videoToSticker(
+export async function videoToSoundSticker(
   inputBuffer: Buffer,
   packName = DEFAULT_PACK,
   author = DEFAULT_AUTHOR,
   extHint = "mp4"
-): Promise<Buffer> {
+): Promise<SoundStickerAssets> {
   const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const inPath = path.join("/tmp", `stk_in_${uid}.${extHint}`);
   const outPath = path.join("/tmp", `stk_out_${uid}.webp`);
+  const outOgg = path.join("/tmp", `stk_aud_${uid}.ogg`);
 
   try {
     await fs.promises.writeFile(inPath, inputBuffer);
 
-    const runFfmpeg = async (fps: number, quality: number, maxSec: number) => {
+    const runFfmpegWebp = async (fps: number, quality: number, maxSec: number) => {
       await execFileAsync(
         "ffmpeg",
         [
@@ -212,24 +226,112 @@ export async function videoToSticker(
       );
     };
 
-    await runFfmpeg(12, 60, 7);
+    let usedSec = 7;
+    await runFfmpegWebp(12, 60, usedSec);
     let webp = await fs.promises.readFile(outPath);
 
     // WhatsApp animated sticker size limit is ~1 MB
     if (webp.length > 920 * 1024) {
-      await runFfmpeg(9, 38, 6);
+      usedSec = 6;
+      await runFfmpegWebp(9, 38, usedSec);
       webp = await fs.promises.readFile(outPath);
     }
     if (webp.length > 980 * 1024) {
-      await runFfmpeg(7, 25, 5);
+      usedSec = 5;
+      await runFfmpegWebp(7, 25, usedSec);
       webp = await fs.promises.readFile(outPath);
     }
 
-    return addExifToWebp(webp, packName, author);
+    // Attempt to extract synced mono 48kHz Ogg/Opus audio track
+    let audioBuffer: Buffer | null = null;
+    let audioSha256B64: string | null = null;
+    let durationSeconds = usedSec;
+
+    try {
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-t",
+          String(usedSec),
+          "-i",
+          inPath,
+          "-vn",
+          "-map",
+          "0:a:0",
+          "-c:a",
+          "libopus",
+          "-ac",
+          "1",
+          "-ar",
+          "48000",
+          "-b:a",
+          "32k",
+          "-application",
+          "audio",
+          "-f",
+          "ogg",
+          outOgg,
+        ],
+        { timeout: 20000 }
+      );
+
+      const candidateAudio = await fs.promises.readFile(outOgg);
+      if (candidateAudio && candidateAudio.length > 200 && candidateAudio.length < 2 * 1024 * 1024) {
+        audioBuffer = candidateAudio;
+        audioSha256B64 = crypto.createHash("sha256").update(candidateAudio).digest("base64");
+
+        // Measure actual extracted Ogg duration
+        try {
+          const { stdout } = await execFileAsync(
+            "ffprobe",
+            ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", outOgg],
+            { timeout: 5000 }
+          );
+          const parsedDur = parseFloat(String(stdout || "").trim());
+          if (Number.isFinite(parsedDur) && parsedDur > 0) {
+            durationSeconds = Math.max(1, Math.min(10, Math.round(parsedDur)));
+          }
+        } catch {
+          durationSeconds = usedSec;
+        }
+      }
+    } catch {
+      // Input video/GIF has no audio stream — gracefully proceed as silent sticker
+      audioBuffer = null;
+      audioSha256B64 = null;
+    }
+
+    const webpWithExif = audioSha256B64
+      ? addExifToWebp(webp, packName, author, ["🎵", "✨"], audioSha256B64)
+      : addExifToWebp(webp, packName, author);
+
+    return {
+      webpBuffer: webpWithExif,
+      audioBuffer,
+      audioSha256B64,
+      durationSeconds: audioBuffer ? durationSeconds : 0,
+      hasAudio: Boolean(audioBuffer),
+    };
   } finally {
     await fs.promises.unlink(inPath).catch(() => {});
     await fs.promises.unlink(outPath).catch(() => {});
+    await fs.promises.unlink(outOgg).catch(() => {});
   }
+}
+
+/**
+ * Converts a short video or GIF buffer into an animated 512x512 WhatsApp WebP sticker.
+ */
+export async function videoToSticker(
+  inputBuffer: Buffer,
+  packName = DEFAULT_PACK,
+  author = DEFAULT_AUTHOR,
+  extHint = "mp4"
+): Promise<Buffer> {
+  const res = await videoToSoundSticker(inputBuffer, packName, author, extHint);
+  // Return plain animated WebP without sound-sha256 when called as pure silent sticker
+  return res.hasAudio ? addExifToWebp(res.webpBuffer, packName, author) : res.webpBuffer;
 }
 
 /**

@@ -1194,7 +1194,8 @@ export const SL_SERVICES_CATALOG: CommandCardItem[] = [
  * Sticker & Photo Studio Catalog - 8 Tools
  */
 export const STICKER_CATALOG: CommandCardItem[] = [
-  { name: '🖼️ CREATE STICKER', desc: 'Convert image or video to sticker', capsule: '.sticker' },
+  { name: '🖼️ CREATE STICKER', desc: 'Convert image or video (+sound) to sticker', capsule: '.sticker' },
+  { name: '🔊 SOUND STICKER', desc: 'Video to native WhatsApp Sound Sticker', capsule: '.ss' },
   { name: '🏷️ STICKER STEALER', desc: 'Rebrand pack name & author info', capsule: '.take' },
   { name: '🔮 EMOJI KITCHEN', desc: 'Blend 2 emojis into custom sticker', capsule: '.emojimix' },
   { name: '📸 STICKER TO PHOTO', desc: 'Extract JPG photo from sticker', capsule: '.toimg' },
@@ -5143,12 +5144,12 @@ export function calculateBusinessCatalogHtmlHeight(
       const maxPkgs = Math.max(...pair.map((p) => (Array.isArray(p.packages) ? p.packages.length : 1)), 1);
       const hasImg = pair.some((p) => Boolean(p.imageDataUri));
       const pkgRows = Math.ceil(Math.min(maxPkgs, 10) / 2);
-      const rowH = (hasImg ? 232 : 154) + pkgRows * 25;
+      const rowH = (hasImg ? 204 : 150) + pkgRows * 24;
       totalHeight += rowH + 10;
     }
     totalHeight += 12;
   }
-  return Math.max(1200, Math.min(8600, totalHeight));
+  return Math.max(1200, Math.min(6200, totalHeight));
 }
 
 export function generateBusinessCatalogHtmlApp(options: {
@@ -5185,6 +5186,21 @@ export function generateBusinessCatalogHtmlApp(options: {
     new Set([...(options.categories || []), ...products.map((p) => p.category)])
   ).filter((cat) => products.some((p) => p.category === cat));
 
+  // Deduplicate identical data-URI banners into CSS classes so WhatsApp HTML payload stays compact
+  const uniqueImgIndexMap = new Map<string, number>();
+  const uniqueImgUrls: string[] = [];
+  const getImgClass = (uri?: string): string => {
+    const clean = String(uri || '').trim();
+    if (!clean) return '';
+    let idx = uniqueImgIndexMap.get(clean);
+    if (idx === undefined) {
+      idx = uniqueImgUrls.length;
+      uniqueImgIndexMap.set(clean, idx);
+      uniqueImgUrls.push(clean);
+    }
+    return `bi-${idx}`;
+  };
+
   const sectionsHtml = orderedCats
     .map((cat) => {
       const catProducts = products.filter((p) => p.category === cat);
@@ -5209,51 +5225,35 @@ export function generateBusinessCatalogHtmlApp(options: {
             ? `<span class="stock-on">● STOCK</span>`
             : `<span class="stock-off">● OUT</span>`;
 
-          const thumbHtml = p.imageDataUri
-            ? `<div class="card-img-wrap"><img class="card-img" src="${escapeHtml(p.imageDataUri)}" alt="${escapeHtml(p.name)}" /></div>`
-            : '';
+          const imgCls = getImgClass(p.imageDataUri);
+          const thumbHtml = imgCls ? `<div class="card-img-wrap ${imgCls}"></div>` : '';
 
           const pkgChipsHtml =
             pkgList.length > 0
               ? `<div class="pkg-grid">${pkgList
                   .map((pk) => {
                     const shortDay = escapeHtml(formatCompactDayChipLabel(pk.days));
-                    const fullDay = escapeHtml(pk.days);
                     const pkgPrice = escapeHtml(pk.price);
                     const oosClass = pk.inStock === false ? ' oos' : '';
-                    return `<button type="button" class="pkg-chip${oosClass}" data-cmd="${cmdAttr}" data-day="${fullDay}" data-price="${pkgPrice}" onclick="event.stopPropagation(); copyPkgCmd(this);"><span class="pkg-d">${shortDay}</span><span class="pkg-p">${pkgPrice}</span></button>`;
+                    return `<button type="button" class="pkg-chip${oosClass}" data-d="${escapeHtml(pk.days)}" data-p="${pkgPrice}"><span class="pkg-d">${shortDay}</span><span class="pkg-p">${pkgPrice}</span></button>`;
                   })
                   .join('')}</div>`
               : `<div class="panel-price">🏷️ ${escapeHtml(p.price)}</div>`;
 
-          return `
-        <div class="panel-card${p.inStock ? '' : ' is-oos'}" data-platform="${escapeHtml(p.platform)}" data-name="${escapeHtml(p.name.toLowerCase())}" data-cmd="${cmdAttr}" onclick="copyPanelCmd(this)">
-          <div class="card-body-top">
-            <div class="card-top">
-              <span class="plat-pill" style="color:${pInfo.color};background:${pInfo.bg};border:1px solid ${pInfo.color}44;">${pInfo.label}</span>
-              ${stockHtml}
-            </div>
-            ${thumbHtml}
-            <div class="panel-name">${p.verified ? '✓ ' : ''}${escapeHtml(p.name)}</div>
-            <div class="panel-sub">${p.subtitle ? escapeHtml(p.subtitle) : `From ${escapeHtml(p.price)}`}</div>
-          </div>
-          <div class="card-body-bottom">
-            ${pkgChipsHtml}
-            <div class="cmd-badge">📋 ${cmdAttr}</div>
-          </div>
-        </div>`;
+          const platCls =
+            p.platform === 'android' ||
+            p.platform === 'ios' ||
+            p.platform === 'pc' ||
+            p.platform === 'android_ios' ||
+            p.platform === 'glory_bot'
+              ? `pl-${p.platform}`
+              : 'pl-other';
+
+          return `<div class="panel-card${p.inStock ? '' : ' is-oos'}" data-platform="${escapeHtml(p.platform)}" data-name="${escapeHtml(p.name.toLowerCase())}" data-cmd="${cmdAttr}"><div class="card-body-top"><div class="card-top"><span class="plat-pill ${platCls}">${pInfo.label}</span>${stockHtml}</div>${thumbHtml}<div class="panel-name">${p.verified ? '✓ ' : ''}${escapeHtml(p.name)}</div><div class="panel-sub">${p.subtitle ? escapeHtml(p.subtitle) : `From ${escapeHtml(p.price)}`}</div></div><div class="card-body-bottom">${pkgChipsHtml}<div class="cmd-badge">📋 ${cmdAttr}</div></div></div>`;
         })
         .join('');
 
-      return `
-      <div class="cat-block" data-cat="${escapeHtml(cat)}">
-        <div class="cat-header">
-          <span class="cat-line"></span>
-          <span class="cat-name">${escapeHtml(cat)} (${catProducts.length})</span>
-          <span class="cat-line"></span>
-        </div>
-        <div class="cards-grid">${cardsHtml}</div>
-      </div>`;
+      return `<div class="cat-block" data-cat="${escapeHtml(cat)}"><div class="cat-header"><span class="cat-line"></span><span class="cat-name">${escapeHtml(cat)} (${catProducts.length})</span><span class="cat-line"></span></div><div class="cards-grid">${cardsHtml}</div></div>`;
     })
     .join('');
 
@@ -5264,8 +5264,13 @@ export function generateBusinessCatalogHtmlApp(options: {
     )
     .join('');
 
+  const imgCssRules = uniqueImgUrls
+    .map((uri, idx) => `.bi-${idx}{background-image:url("${uri.replace(/"/g, '\\"')}");}`)
+    .join('\n  ');
+
   return `
 <style>
+  ${imgCssRules}
   @keyframes toastSlide {
     0% { opacity: 0; transform: translate(-50%, -10px) scale(0.92); }
     15% { opacity: 1; transform: translate(-50%, 0) scale(1); }
@@ -5424,6 +5429,11 @@ export function generateBusinessCatalogHtmlApp(options: {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .pl-android{color:#4ade80;background:rgba(34,197,94,0.18);border:1px solid #4ade8044;}
+  .pl-ios{color:#f472b6;background:rgba(236,72,153,0.18);border:1px solid #f472b644;}
+  .pl-pc{color:#38bdf8;background:rgba(56,189,248,0.18);border:1px solid #38bdf844;}
+  .pl-android_ios,.pl-other{color:#c084fc;background:rgba(168,85,247,0.2);border:1px solid #c084fc44;}
+  .pl-glory_bot{color:#fbbf24;background:rgba(245,158,11,0.2);border:1px solid #fbbf2444;}
   .stock-on {
     font-size: 8px;
     font-weight: 800;
@@ -5441,16 +5451,13 @@ export function generateBusinessCatalogHtmlApp(options: {
     aspect-ratio: 16 / 9;
     border-radius: 9px;
     overflow: hidden;
-    background: #090614;
+    background-color: #090614;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
     border: 1px solid rgba(168, 85, 247, 0.42);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
     margin-bottom: 7px;
-  }
-  .card-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
   }
   .panel-name {
     font-size: 12px;
@@ -5657,12 +5664,32 @@ export function generateBusinessCatalogHtmlApp(options: {
 
   function copyPkgCmd(btn) {
     if (!btn) return;
-    var cmd = btn.getAttribute('data-cmd') || '';
-    var day = btn.getAttribute('data-day') || '';
-    var price = btn.getAttribute('data-price') || '';
+    var card = btn.closest ? btn.closest('.panel-card') : null;
+    var cmd = (card && card.getAttribute('data-cmd')) || '';
+    var day = btn.getAttribute('data-d') || '';
+    var price = btn.getAttribute('data-p') || '';
     if (!cmd) return;
     writeClipboardWithMsg(cmd, 'Copied ' + cmd + ' (' + day + ' • ' + price + ')');
   }
+
+  (function() {
+    var root = document.getElementById('catalogRoot');
+    if (!root) return;
+    root.addEventListener('click', function(ev) {
+      var target = ev.target;
+      if (!target || !target.closest) return;
+      var chip = target.closest('.pkg-chip');
+      if (chip) {
+        ev.stopPropagation();
+        copyPkgCmd(chip);
+        return;
+      }
+      var card = target.closest('.panel-card');
+      if (card) {
+        copyPanelCmd(card);
+      }
+    });
+  })();
 
   function bizFallbackCopy(cmd, toastMsg) {
     try {

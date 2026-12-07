@@ -87,8 +87,14 @@ import {
   parsePackAndAuthor,
   imageToSticker,
   videoToSticker,
+  videoToSoundSticker,
   retagStickerExif,
 } from "./stickerService";
+import {
+  ensureSoundStickerProtoPatched,
+  sendSoundSticker,
+} from "./soundStickerHelper";
+ensureSoundStickerProtoPatched();
 var __defProp=Object.defineProperty;var __name=(target,value)=>__defProp(target,"name",{value,configurable:true});import makeWASocket,{DisconnectReason,useMultiFileAuthState,fetchLatestBaileysVersion,Browsers,makeCacheableSignalKeyStore,downloadMediaMessage,proto,generateWAMessageFromContent,getDevice,Button,ButtonV2,ButtonV3,Carousel,Poll,AIRich,NativeFlow,parseInteractiveReply}from"@kaels/casileys";import pino from"pino";import QRCode from"qrcode";import fs from"fs";import path from"path";import{askGemini,analyzeAudioWithGemini,transcribeAudioWithGemini,translateAudioWithGemini,analyzeVideoWithGemini,generateCVWithGemini,chatAsYashiHallsAI,ChatMemoryItem}from"./geminiService";import{resolveSongAudio,searchYoutubeVideo,previewSongInfo}from"./audioService";import{resolveSearchImage}from"./imageService";import{adminStore}from"./adminStore";import{getWhatsAppVoiceBuffer}from"./voiceService";import{normalizeWhatsAppNumber}from"../utils/phone";import{resolveMediaFire}from"./mediafireService";import{resolveVideo,extractMediaQualityFlag,previewMediaForCard}from"./videoService";import{searchMovies,formatMovieCard,searchFilmSets,formatFilmSetCard,extractMovieQualityFlag,downloadMovieFileWithFallback,searchAndDownloadSubtitle,fetchPosterAsDataUri,formatBytesSize,cleanupStaleMovieTempFiles}from"./movieService";const BRAND_LOGO_URL="https://i.ibb.co/n2fYpDV/file-000000007c3c8210ae1b96d28b22c655.png";const WHATSAPP_CHANNEL_URL="https://whatsapp.com/channel/0029Vb927N4GJP8MS1yurM2Z";const OWNER_HOTLINE="0740712934";
 
 export type EnginePlanId = "mini" | "pro" | "business";
@@ -1968,14 +1974,15 @@ Type ".menu" to explore our services.
       rawMsg?.imageMessage ||
       rawMsg?.videoMessage ||
       rawMsg?.stickerMessage ||
+      rawMsg?.audioStickerMessage ||
       rawMsg?.extendedTextMessage?.contextInfo?.quotedMessage
     );
     if (!text.startsWith(prefix)) {
       const classicTs = this.classicMenuContext.get(jid);
       const isRecentClassicMenu = Boolean(classicTs && Date.now() - classicTs < 15 * 60 * 1000);
       if (
-        ["menu", "textmenu", "classicmenu", "listmenu", "uimenu", "start", "help", "ping", "alive", "owner", "settings", "song", "video", "yt", "ytv", "tiktok", "tt", "fb", "facebook", "ig", "instagram", "twitter", "tw", "twter", "status", "download", "ai", "music", "movies", "games", "group", "admin", "tools", "utility", "premium", "sticker"].includes(firstWord) ||
-        (firstWord === "s" && hasAttachedOrQuotedMedia)
+        ["menu", "textmenu", "classicmenu", "listmenu", "uimenu", "start", "help", "ping", "alive", "owner", "settings", "song", "video", "yt", "ytv", "tiktok", "tt", "fb", "facebook", "ig", "instagram", "twitter", "tw", "twter", "status", "download", "ai", "music", "movies", "games", "group", "admin", "tools", "utility", "premium", "sticker", "soundsticker"].includes(firstWord) ||
+        ((firstWord === "s" || firstWord === "ss" || firstWord === "ssticker") && hasAttachedOrQuotedMedia)
       ) {
         text = `${prefix}${text}`;
       } else if (isRecentClassicMenu && /^(?:\.?([0-9]|10))$/.test(trimmedLowerEarly)) {
@@ -2834,7 +2841,13 @@ Type ".menu" to explore our services.
         case "stiker":
         case "stick":
         case "s":
-          await this.cmdSticker(jid, msg, args);
+          await this.cmdSticker(jid, msg, args, false);
+          break;
+        case "ss":
+        case "soundsticker":
+        case "ssticker":
+        case "audiosticker":
+          await this.cmdSticker(jid, msg, args, true);
           break;
         case "ai":
         case "ask":
@@ -5583,7 +5596,7 @@ ${commandLines}
 │  6️⃣ 🎵 *Music & Audio*
 │     └ \`${p}play\`, \`${p}lyrics\`, \`${p}shazam\`
 │  7️⃣ 🛠️ *Tools & Stickers*
-│     └ \`${p}sticker\`, \`${p}ocr\`, \`${p}qr\`
+│     └ \`${p}sticker\`, \`${p}ss\` (Sound), \`${p}ocr\`, \`${p}qr\`
 │  8️⃣ ⚙️ *System & Controls*
 │     └ \`${p}ping\`, \`${p}alive\`, \`${p}owner\`
 │  9️⃣ 🧮 *Utilities & Daily*
@@ -7549,6 +7562,8 @@ ${imgResult.error||`Could not find an image for "${cleanQuery}". Please try anot
       else if (cur.viewOnceMessageV2Extension?.message) cur = cur.viewOnceMessageV2Extension.message;
       else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
       else if (cur.editedMessage?.message) cur = cur.editedMessage.message;
+      else if (cur.lottieStickerMessage?.message) cur = cur.lottieStickerMessage.message;
+      else if (cur.audioStickerMessage?.message) cur = cur.audioStickerMessage.message;
       else break;
     }
     return cur;
@@ -7639,34 +7654,79 @@ ${imgResult.error||`Could not find an image for "${cleanQuery}". Please try anot
     return null;
   }
 
-  async cmdSticker(jid: string, msg: any, args = "") {
+  async cmdSticker(jid: string, msg: any, args = "", preferSound = false) {
     const p = this.state.config.prefix || ".";
     if (!this.sock) return;
 
     const media = await this.extractMediaBufferFromMsg(jid, msg, ["image", "video", "sticker"]);
     if (!media) {
-      await this.reply(
-        jid,
-        msg,
-        `🎨 *YASHI HALLS STICKER STUDIO*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n📸 ඡායාරූපයක්, GIF/Video එකක් (තත්පර 10ට අඩු) හෝ Sticker එකක් Reply කර *${p}sticker* (හෝ *${p}s*) එවන්න.\n\n💡 _Photo/Video එකක් එවන විට caption එකට *${p}s* දමා එවීමෙන්ද කෙලින්ම Sticker සෑදිය හැක!_`
-      );
+      if (preferSound) {
+        await this.reply(
+          jid,
+          msg,
+          `🔊 *YASHI HALLS SOUND STICKER STUDIO*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎬 Sound එක තියෙන කෙටි Video එකක් (තත්පර 10ට අඩු) Reply කර *${p}ss* (හෝ *${p}soundsticker*) එවන්න.\n\n💡 _Video එකක් එවන විට caption එකට *${p}ss* හෝ *${p}s* දමා එවීමෙන්ද Sound Sticker සෑදිය හැක!_\n_(නවතම WhatsApp Mobile versions වල Sticker මත Speaker icon 🔊 පෙන්වයි)_`
+        );
+      } else {
+        await this.reply(
+          jid,
+          msg,
+          `🎨 *YASHI HALLS STICKER STUDIO*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n📸 ඡායාරූපයක්, GIF/Video එකක් (තත්පර 10ට අඩු) හෝ Sticker එකක් Reply කර *${p}sticker* (හෝ *${p}s*) එවන්න.\n🔊 Video එකේ Sound එකත් සමඟ *Sound Sticker* සඳහා *${p}s* හෝ *${p}ss* භාවිතා කළ හැක!\n\n💡 _Photo/Video එකක් එවන විට caption එකට *${p}s* හෝ *${p}ss* දමා එවීමෙන්ද කෙලින්ම Sticker සෑදිය හැක!_`
+        );
+      }
       return;
     }
 
     const { packName, author } = parsePackAndAuthor(args);
-    await this.sock.sendMessage(jid, { react: { text: "🎨", key: msg.key } }).catch(() => {});
+    await this.sock.sendMessage(jid, { react: { text: preferSound ? "🔊" : "🎨", key: msg.key } }).catch(() => {});
 
     try {
+      if (media.type === "video") {
+        const ext = media.mimetype.includes("gif") ? "gif" : "mp4";
+        const assets = await videoToSoundSticker(media.buffer, packName, author, ext);
+
+        if (assets.hasAudio && assets.audioBuffer) {
+          try {
+            await sendSoundSticker(this.sock, jid, {
+              webpBuffer: assets.webpBuffer,
+              audioBuffer: assets.audioBuffer,
+              durationSeconds: assets.durationSeconds,
+              emojis: ["🎵", "✨"],
+              quoted: msg,
+              isAnimated: true,
+            });
+            await this.sock.sendMessage(jid, { react: { text: "✅", key: msg.key } }).catch(() => {});
+            this.addLog("SUCCESS", `Native Sound Sticker created (${assets.durationSeconds}s audio) & sent to ${jid}`);
+            return;
+          } catch (ssErr: any) {
+            this.addLog("WARN", `Native Sound Sticker relay fallback to standard sticker: ${ssErr?.message || ssErr}`);
+            const plainWebp = retagStickerExif(assets.webpBuffer, packName, author);
+            await this.sock.sendMessage(jid, { sticker: plainWebp }, { quoted: msg });
+            await this.sock.sendMessage(jid, { react: { text: "✅", key: msg.key } }).catch(() => {});
+            return;
+          }
+        }
+
+        // Video had no audio track (e.g., silent GIF/MP4) -> send regular animated sticker
+        await this.sock.sendMessage(jid, { sticker: assets.webpBuffer }, { quoted: msg });
+        if (preferSound) {
+          await this.reply(jid, msg, `ℹ️ _මේ Video එකේ Audio track එකක් නොමැති නිසා සාමාන්‍ය Animated Sticker එකක් ලෙස යවන ලදී._`);
+        }
+        await this.sock.sendMessage(jid, { react: { text: "✅", key: msg.key } }).catch(() => {});
+        this.addLog("SUCCESS", `Animated Sticker created (silent video) & sent to ${jid}`);
+        return;
+      }
+
       let stickerBuffer: Buffer;
       if (media.type === "sticker") {
         stickerBuffer = retagStickerExif(media.buffer, packName, author);
-      } else if (media.type === "video") {
-        stickerBuffer = await videoToSticker(media.buffer, packName, author, media.mimetype.includes("gif") ? "gif" : "mp4");
       } else {
         stickerBuffer = await imageToSticker(media.buffer, packName, author);
       }
 
       await this.sock.sendMessage(jid, { sticker: stickerBuffer }, { quoted: msg });
+      if (preferSound) {
+        await this.reply(jid, msg, `💡 _Sound Sticker එකක් සෑදීමට audio සහිත Video එකක් සමඟ *${p}ss* හෝ *${p}s* එවන්න! (මෙය සාමාන්‍ය Sticker එකක් ලෙස සකසන ලදී)_`);
+      }
       await this.sock.sendMessage(jid, { react: { text: "✅", key: msg.key } }).catch(() => {});
       this.addLog("SUCCESS", `Sticker created (${media.type}) & sent to ${jid}`);
     } catch (err: any) {
@@ -8459,10 +8519,23 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
     return await this.getCardThumbnailBuffer();
   }
 
-  async resolveBusinessHtmlThumbDataUri(imageUrl?: string, fallbackUrl?: string): Promise<string> {
+  async resolveBusinessHtmlThumbDataUri(
+    imageUrl?: string,
+    fallbackUrl?: string,
+    profile: "hd" | "medium" | "compact" | "micro" = "medium"
+  ): Promise<string> {
     const candidates = [imageUrl, fallbackUrl].filter((u): u is string => Boolean(u && u.trim()));
+    const presetMap = {
+      hd: { w: 184, h: 104, q: 48 },
+      medium: { w: 136, h: 76, q: 36 },
+      compact: { w: 108, h: 61, q: 28 },
+      micro: { w: 80, h: 45, q: 22 },
+    } as const;
+    const cfg = presetMap[profile] || presetMap.medium;
+
     for (const candidate of candidates) {
-      const cached = this.businessThumbCache.get(candidate);
+      const cacheKey = `${profile}:${candidate}`;
+      const cached = this.businessThumbCache.get(cacheKey);
       if (cached) return cached;
       try {
         let rawBuf: Buffer | null = null;
@@ -8489,21 +8562,21 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
           try {
             const sharp = (await import("sharp")).default;
             const thumbBuf = await sharp(rawBuf)
-              .resize(440, 248, { fit: "cover", position: "center" })
-              .jpeg({ quality: 78, mozjpeg: true })
+              .resize(cfg.w, cfg.h, { fit: "cover", position: "center" })
+              .webp({ quality: cfg.q, effort: 4 })
               .toBuffer();
-            const uri = `data:image/jpeg;base64,${thumbBuf.toString("base64")}`;
-            if (this.businessThumbCache.size > 150) {
+            const uri = `data:image/webp;base64,${thumbBuf.toString("base64")}`;
+            if (this.businessThumbCache.size > 300) {
               const firstKey = this.businessThumbCache.keys().next().value;
               if (firstKey) this.businessThumbCache.delete(firstKey);
             }
-            this.businessThumbCache.set(candidate, uri);
+            this.businessThumbCache.set(cacheKey, uri);
             return uri;
           } catch {
-            // Fallback raw JPEG/PNG URI if small enough
-            if (rawBuf.length < 40000) {
+            // Fallback raw JPEG/PNG URI only if very small
+            if (rawBuf.length < 12000) {
               const uri = `data:image/jpeg;base64,${rawBuf.toString("base64")}`;
-              this.businessThumbCache.set(candidate, uri);
+              this.businessThumbCache.set(cacheKey, uri);
               return uri;
             }
           }
@@ -9855,38 +9928,64 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       return;
     }
 
-    const mappedItems = await Promise.all(
-      products.map(async (p) => {
-        const imageDataUri = await this.resolveBusinessHtmlThumbDataUri(p.logoUrl, store.mainLogoUrl);
-        return {
-          id: p.id,
-          name: p.name,
-          category: p.category,
-          platform: p.platform,
-          price: p.price,
-          packages: Array.isArray(p.packages) ? p.packages : [],
-          subtitle: p.subtitle,
-          imageDataUri,
-          inStock: p.inStock,
-          verified: p.verified,
-          command: this.getBusinessPanelCommand(p, prefix),
-        };
-      })
-    );
+    const uniqueImgCount = new Set(
+      products.map((p) => (p.logoUrl || store.mainLogoUrl || "").trim()).filter(Boolean)
+    ).size;
 
-    const activeCategories = Array.from(
-      new Set([...(store.categories || []), ...products.map((p) => p.category)])
-    ).filter((cat) => products.some((p) => p.category === cat));
+    const initialProfile: "hd" | "medium" | "compact" | "micro" =
+      uniqueImgCount <= 10 ? "hd" : uniqueImgCount <= 18 ? "medium" : "compact";
 
-    const dynamicHeight = calculateBusinessCatalogHtmlHeight(activeCategories, mappedItems);
+    const buildCatalogMarkup = async (profile: "hd" | "medium" | "compact" | "micro" | "none") => {
+      const mapped = await Promise.all(
+        products.map(async (p) => {
+          const imageDataUri =
+            profile === "none"
+              ? ""
+              : await this.resolveBusinessHtmlThumbDataUri(p.logoUrl, store.mainLogoUrl, profile);
+          return {
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            platform: p.platform,
+            price: p.price,
+            packages: Array.isArray(p.packages) ? p.packages : [],
+            subtitle: p.subtitle,
+            imageDataUri,
+            inStock: p.inStock,
+            verified: p.verified,
+            command: this.getBusinessPanelCommand(p, prefix),
+          };
+        })
+      );
+      const cats = Array.from(
+        new Set([...(store.categories || []), ...products.map((p) => p.category)])
+      ).filter((cat) => products.some((p) => p.category === cat));
+      const h = calculateBusinessCatalogHtmlHeight(cats, mapped);
+      const html = generateBusinessCatalogHtmlApp({
+        storeName: store.storeName,
+        prefix,
+        categories: cats,
+        products: mapped,
+        height: h,
+      });
+      return { html, height: h, bytes: Buffer.byteLength(html, "utf8") };
+    };
 
-    const markup = generateBusinessCatalogHtmlApp({
-      storeName: store.storeName,
-      prefix,
-      categories: activeCategories,
-      products: mappedItems,
-      height: dynamicHeight,
-    });
+    // Keep HTML payload strictly under WhatsApp's safe protobuf stanza ceiling (<= 95KB raw => <= 190KB doubled)
+    let built = await buildCatalogMarkup(initialProfile);
+    if (built.bytes > 95_000 && initialProfile !== "compact" && initialProfile !== "micro") {
+      built = await buildCatalogMarkup("compact");
+    }
+    if (built.bytes > 95_000 && initialProfile !== "micro") {
+      built = await buildCatalogMarkup("micro");
+    }
+    if (built.bytes > 110_000) {
+      built = await buildCatalogMarkup("none");
+    }
+
+    const dynamicHeight = built.height;
+    const markup = built.html;
+    const kbSize = (built.bytes / 1024).toFixed(1);
 
     const cardTitle =
       platformFilter === "android"
@@ -9908,7 +10007,7 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
           this.trackSentMessageId({ key: { id: result.messageId } });
         }
         this.state.autoRepliesSentCount++;
-        this.addLog("INFO", `✅ [BIZ HTML APP] Delivered categorized App UI Card menu (${products.length} panels, ${platformFilter || "all"}, ${dynamicHeight}px) to ${jid.split("@")[0]}`);
+        this.addLog("INFO", `✅ [BIZ HTML APP] Delivered categorized App UI Card menu (${products.length} panels, ${platformFilter || "all"}, ${dynamicHeight}px, ${kbSize}KB) to ${jid.split("@")[0]}`);
         return;
       }
       this.addLog("WARN", `[BIZ HTML APP] sendHtmlApp returned unsuccessful: ${result.error || "unknown error"}`);
@@ -10552,11 +10651,9 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
 
       if (
         trimmed === "biz_plat:android" ||
-        (isRecentPlatformStep &&
-          (trimmed === "1" ||
-            lower === "android" ||
-            lower === "android only" ||
-            lower === "🤖 android only"))
+        lower === "🤖 android only" ||
+        lower === "android only" ||
+        (isRecentPlatformStep && (trimmed === "1" || lower === "android"))
       ) {
         this.addLog("CMD", `🤖 [BUSINESS BOT] Android panels catalog sent to ${senderNumber}`);
         this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
@@ -10566,12 +10663,9 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
 
       if (
         trimmed === "biz_plat:ios" ||
-        (isRecentPlatformStep &&
-          (trimmed === "2" ||
-            lower === "ios" ||
-            lower === "ios only" ||
-            lower === "🍎 ios only" ||
-            lower === "iphone"))
+        lower === "🍎 ios only" ||
+        lower === "ios only" ||
+        (isRecentPlatformStep && (trimmed === "2" || lower === "ios" || lower === "iphone"))
       ) {
         this.addLog("CMD", `🍎 [BUSINESS BOT] iOS panels catalog sent to ${senderNumber}`);
         this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
@@ -10581,7 +10675,9 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
 
       if (
         trimmed === "biz_plat:pc" ||
-        (isRecentPlatformStep && (lower === "pc" || lower === "pc panels" || lower === "emulator"))
+        lower === "💻 pc / emulator" ||
+        lower === "pc panels" ||
+        (isRecentPlatformStep && (lower === "pc" || lower === "emulator"))
       ) {
         this.addLog("CMD", `💻 [BUSINESS BOT] PC panels catalog sent to ${senderNumber}`);
         this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
@@ -10590,8 +10686,11 @@ Applied filter: *${args||"Cyberpunk Glow"}* with contrast correction.`);break}}
       }
 
       if (
-        isRecentPlatformStep &&
-        (trimmed === "3" || lower === "all" || lower === "all panels" || lower.includes("all panels"))
+        lower === "📋 all panels & pc" ||
+        lower === "📋 all panels" ||
+        lower === "all panels & pc" ||
+        lower === "all panels" ||
+        (isRecentPlatformStep && (trimmed === "3" || lower === "all" || lower.includes("all panels")))
       ) {
         this.addLog("CMD", `📋 [BUSINESS BOT] All panels catalog sent to ${senderNumber}`);
         this.businessChatState.set(jid, { step: "catalog", updatedAt: Date.now() });
