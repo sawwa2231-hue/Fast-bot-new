@@ -97,12 +97,77 @@ export interface AdminOverviewStats {
   activeCustomers: number;
   activeBots: number;
   offlineBots: number;
+  connectedBotsOnline?: number;
+  totalPairedBots?: number;
+  registeredBotsCount?: number;
   planDistribution: { mini: number; pro: number; business: number };
   totalCoinsInCirculation: number;
   pendingPurchases: number;
   completedPurchases: number;
   failedPurchases: number;
   systemHealth: string;
+}
+
+export interface PairedBotAccount {
+  id: string;
+  sessionId: string;
+  baseUserId: string;
+  pairedNumber: string;
+  whatsappName?: string | null;
+  connectionStatus: 'disconnected' | 'connecting' | 'qr_ready' | 'pairing_code_ready' | 'connected' | 'reconnecting';
+  isOnline: boolean;
+  isRegistered: boolean;
+  botCategory: 'standard' | 'autoreply' | 'business';
+  plan: 'mini' | 'pro' | 'business';
+  botName: string;
+  botMode: 'public' | 'private';
+  prefix: string;
+  ownerNumber: string;
+  customerId?: string | null;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  customerCoins?: number | null;
+  customerSuspended?: boolean;
+  subscriptionPlan?: 'mini' | 'pro' | 'business';
+  subscriptionStatus?: 'FREE' | 'ACTIVE' | 'EXPIRED';
+  subscriptionExpiresAt?: string | null;
+  subscriptionDaysRemaining?: number;
+  uptimeSeconds: number;
+  startedAt?: string | null;
+  lastActive: string;
+  totalMessagesReceived: number;
+  totalCommandsExecuted: number;
+  totalAiQueries?: number;
+  autoRepliesSentCount?: number;
+  voiceAutoRepliesSentCount?: number;
+  activeGroupCount?: number;
+  mediaRequestsUsed?: number;
+  aiRequestsUsed?: number;
+  singleReplyInfo?: {
+    enabled: boolean;
+    replyMode: 'once' | 'cooldown';
+    cooldownMinutes: number;
+    totalSent: number;
+    uniqueCustomersCount: number;
+    sendToGroups: boolean;
+  } | null;
+}
+
+export interface PairedBotsSummary {
+  onlineCount: number;
+  totalCount: number;
+  registeredCount: number;
+  uniqueCustomersConnected: number;
+  byCategory: {
+    standard: number;
+    autoreply: number;
+    business: number;
+  };
+  byPlan: {
+    mini: number;
+    pro: number;
+    business: number;
+  };
 }
 
 export type ThemeMode = 'dark' | 'light' | 'system';

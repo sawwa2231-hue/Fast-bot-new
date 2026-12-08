@@ -11238,4 +11238,11 @@ export async function gracefulShutdownAllBots() {
   }
 }
 
-export { BRAND_LOGO_URL, BotEngine, OWNER_HOTLINE, WHATSAPP_CHANNEL_URL, botEngine, getBotEngine };
+function getAllBotEngines(): Array<{ sessionId: string; engine: BotEngine }> {
+  return Array.from(userEngines.entries()).map(([sessionId, engine]) => ({
+    sessionId,
+    engine,
+  }));
+}
+
+export { BRAND_LOGO_URL, BotEngine, OWNER_HOTLINE, WHATSAPP_CHANNEL_URL, botEngine, getBotEngine, getAllBotEngines };

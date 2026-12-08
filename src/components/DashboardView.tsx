@@ -25,18 +25,29 @@ import {
   Gauge,
   ChevronRight,
   Zap,
-  Lock
+  Lock,
+  Store,
+  Smartphone,
+  KeyRound,
+  Send,
+  MessageSquareText,
+  Building2,
+  AlertTriangle
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { APP_CONFIG } from '../data/initialData';
 import { soundFX } from '../utils/sound';
+import { getPlanTheme } from '../utils/planTheme';
+import { withAuthHeaders } from '../utils/authHeaders';
+import { sendPayApkToWhatsApp } from '../utils/apkDownload';
 import { CyberBotHologram } from './CyberBotHologram';
 import { WhatsAppMenuInteractivePreview } from './WhatsAppMenuInteractivePreview';
 
 export const DashboardView: React.FC = () => {
   const {
     user,
+    effectiveUserId,
     coins,
     bots,
     serverBotState,
@@ -55,19 +66,70 @@ export const DashboardView: React.FC = () => {
     navigateToSubscription,
     isAdmin,
     changePlan,
+    addToast,
   } = useApp();
+
+  const [sendingPayApk, setSendingPayApk] = React.useState(false);
+  const [sendingPayKey, setSendingPayKey] = React.useState(false);
 
   const isOnline = serverBotState?.isOnline ?? false;
   const currentPlan = user.plan;
+  const pt = getPlanTheme(currentPlan);
   const isBusiness = currentPlan === 'business';
   const isPro = currentPlan === 'pro';
   const isProOrBusiness = isPro || isBusiness;
   const isProUnlocked = isAdmin || isProOrBusiness;
   const isBusinessUnlocked = isAdmin || isBusiness;
+  const isMasterGloryAdmin = Boolean(
+    user?.email && user.email.trim().toLowerCase() === 'sawrikasuraj759@gmail.com'
+  );
+  const businessBotUserId = `${effectiveUserId || 'primary'}__business`;
   const isMini = !isProOrBusiness;
   const daysRemaining = subscriptionSummary?.daysRemaining ?? 30;
   const proPriceLkr = billingConfig?.packagePricesLkr?.pro ?? 500;
   const bizPriceLkr = billingConfig?.packagePricesLkr?.business ?? 1000;
+
+  const openBusinessSection = (section: 'store' | 'connect' | 'pay' | 'auto-orders') => {
+    soundFX.playClick();
+    try {
+      sessionStorage.setItem('yashi_biz_initial_tab', section);
+    } catch {}
+    setActiveTab('business-bot');
+  };
+
+  const handleQuickSendPayApk = async () => {
+    if (sendingPayApk) return;
+    soundFX.playClick();
+    setSendingPayApk(true);
+    try {
+      const res = await sendPayApkToWhatsApp(businessBotUserId);
+      addToast(res.message, res.success ? 'success' : 'error');
+    } finally {
+      setSendingPayApk(false);
+    }
+  };
+
+  const handleQuickSendPayKey = async () => {
+    if (sendingPayKey) return;
+    soundFX.playClick();
+    setSendingPayKey(true);
+    try {
+      const res = await fetch('/api/business/pay/send-key-whatsapp', {
+        method: 'POST',
+        headers: withAuthHeaders({
+          'Content-Type': 'application/json',
+          'x-user-id': businessBotUserId,
+        }),
+        body: JSON.stringify({ userId: businessBotUserId }),
+      });
+      const data = await res.json();
+      addToast(data.message || 'Pay key processed', data.success ? 'success' : 'error');
+    } catch {
+      addToast('Failed to send Pay Key to WhatsApp', 'error');
+    } finally {
+      setSendingPayKey(false);
+    }
+  };
   const runningCount = isOnline ? 1 : 0;
   const maxSlots = isBusiness ? 25 : isPro ? 5 : 1;
   const latencyDisplay = isOnline ? `${serverBotState?.lastPingMs ?? 0} ms` : '—';
@@ -125,27 +187,27 @@ export const DashboardView: React.FC = () => {
       transition={{ duration: 0.35, ease: 'easeOut' }}
       className="w-full max-w-5xl lg:max-w-6xl mx-auto px-2.5 sm:px-4 py-3 sm:py-5 space-y-4 sm:space-y-5 pb-28 relative"
     >
-      {/* 1. HERO COMMAND CENTER PANEL (Full-Screen & Mobile Optimized) */}
-      <div className="relative rounded-3xl p-[1.5px] bg-gradient-to-r from-purple-500/50 via-cyan-400/60 to-blue-500/50 shadow-[0_0_35px_rgba(0,240,255,0.2)]">
-        <div className="rounded-[23px] bg-gradient-to-br from-[#060c18] via-[#040813] to-[#081224] p-4 sm:p-6 lg:p-7 relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* 1. HERO COMMAND CENTER PANEL (Unified Design + Dynamic Plan Color Theme) */}
+      <div className={`relative rounded-3xl p-[1.5px] ${pt.heroBorderGradient} ${pt.heroShadow} transition-all duration-300`}>
+        <div className={`rounded-[23px] ${pt.heroInnerBg} p-4 sm:p-6 lg:p-7 relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
           {/* Subtle Ambient Radial Highlight */}
-          <div className="absolute -top-16 -left-16 w-48 h-48 bg-purple-500/20 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-16 -right-16 w-56 h-56 bg-cyan-500/20 rounded-full blur-3xl pointer-events-none" />
+          <div className={`absolute -top-16 -left-16 w-48 h-48 ${pt.heroOrbTop} rounded-full blur-3xl pointer-events-none transition-colors duration-300`} />
+          <div className={`absolute -bottom-16 -right-16 w-56 h-56 ${pt.heroOrbBottom} rounded-full blur-3xl pointer-events-none transition-colors duration-300`} />
 
           {/* Left Content */}
           <div className="space-y-2 z-10 max-w-lg">
             {/* Plan Badge */}
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-400/50 text-cyan-300 text-[10px] font-mono font-bold uppercase tracking-wider shadow-[0_0_12px_rgba(0,240,255,0.25)]">
-              <Crown className={`w-3 h-3 ${isBusiness ? 'text-amber-400' : 'text-cyan-400'}`} />
+            <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-mono font-bold uppercase tracking-wider ${pt.heroBadgeCls}`}>
+              <Crown className={`w-3 h-3 ${pt.heroBadgeIcon}`} />
               <span>
                 {isAdmin
                   ? isBusiness
-                    ? 'BUSINESS FLEET · ADMIN UNLIMITED'
+                    ? 'BUSINESS SUITE · ADMIN UNLIMITED'
                     : isPro
                     ? 'PRO PLAN · ADMIN UNLIMITED'
                     : 'MINI · ADMIN UNLOCKED'
                   : isBusiness
-                  ? `BUSINESS FLEET · ${daysRemaining}D LEFT`
+                  ? `BUSINESS SUITE · ${daysRemaining}D LEFT`
                   : isPro
                   ? `PRO PLAN · ${daysRemaining}D LEFT`
                   : 'MINI PLAN (FREE)'}
@@ -154,21 +216,32 @@ export const DashboardView: React.FC = () => {
 
             {/* Main Headline */}
             <h1 className="text-xl sm:text-2xl lg:text-3xl font-black text-white tracking-tight leading-tight">
-              Your <span className="text-[#00F0FF] drop-shadow-[0_0_15px_rgba(0,240,255,0.7)]">Bot</span> <span className="bg-gradient-to-r from-purple-400 via-pink-400 to-indigo-300 bg-clip-text text-transparent drop-shadow-[0_0_15px_rgba(192,132,252,0.6)]">Command Center</span>
+              Your <span className={pt.heroAccentWord}>{isBusiness ? 'Business' : isPro ? 'PRO' : 'Bot'}</span>{' '}
+              <span className={`bg-gradient-to-r ${pt.heroGradientWord} bg-clip-text text-transparent`}>
+                Command Center
+              </span>
             </h1>
 
             {/* Subtitles */}
             <div className="space-y-0.5 pt-0.5">
               <p className="text-xs sm:text-sm font-semibold text-white/95">
-                Ready to connect your WhatsApp?
+                {isBusiness
+                  ? 'Full Business Bot, Storefront, YASHI Pay & Fleet Suite Active'
+                  : isPro
+                  ? '5 Multi-Session Containers, Anti-Link & Expanded Quotas Unlocked'
+                  : 'Ready to connect your WhatsApp?'}
               </p>
               <p className="text-[11px] sm:text-xs text-slate-400 leading-relaxed">
-                Pair your WhatsApp number and start using your bot with powerful features and tools.
+                {isBusiness
+                  ? 'Manage your WhatsApp Store, automated customer payments, dedicated Business bot pairing, and 25 bot containers in one place.'
+                  : isPro
+                  ? 'Pair up to 5 devices with Anti-Link, Anti-Spam protection, 1,000 Media & 5,000 AI daily capacity.'
+                  : 'Pair your WhatsApp number and start using your bot with powerful features and tools.'}
               </p>
             </div>
 
             {/* Big Call-to-Action Pair Button */}
-            <div className="pt-2">
+            <div className="pt-2 flex flex-wrap items-center gap-2.5">
               <motion.button
                 whileHover={{ scale: 1.04 }}
                 whileTap={{ scale: 0.96 }}
@@ -176,21 +249,50 @@ export const DashboardView: React.FC = () => {
                   soundFX.playSuccess();
                   setActiveTab('deployments');
                 }}
-                className="w-full sm:w-auto px-6 py-2.5 rounded-full bg-gradient-to-r from-[#00F0FF] via-[#00E1FF] to-[#00C8FF] hover:from-[#38BDF8] hover:to-[#00F0FF] text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_25px_rgba(0,240,255,0.6)] transition-all cursor-pointer select-none"
+                className={`w-full sm:w-auto px-6 py-2.5 rounded-full ${pt.primaryCtaBtn} font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer select-none whitespace-nowrap`}
               >
                 <MessageSquare className="w-4 h-4 fill-slate-950 stroke-none" />
                 <span>PAIR WHATSAPP</span>
                 <ArrowRight className="w-4 h-4 stroke-[3]" />
               </motion.button>
+
+              {isBusiness && (
+                <motion.button
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => openBusinessSection('store')}
+                  className={`w-full sm:w-auto px-5 py-2.5 rounded-full border ${pt.accentOutlineBtn} font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer select-none whitespace-nowrap`}
+                >
+                  <Store className="w-4 h-4" />
+                  <span>Open Business Store</span>
+                </motion.button>
+              )}
             </div>
           </div>
 
-          {/* Right Robot Hologram Illustration (Matching User's Photo) */}
+          {/* Right Robot Hologram Illustration */}
           <div className="flex items-center justify-center sm:justify-end shrink-0 z-10 self-center sm:self-auto py-1 sm:py-0">
-            <CyberBotHologram size="md" isOnline={isOnline} />
+            <CyberBotHologram size="md" isOnline={isOnline} plan={currentPlan} />
           </div>
         </div>
       </div>
+
+      {/* Expiring Soon Reminder */}
+      {!isAdmin && subscriptionSummary?.isExpiringSoon && subscriptionSummary?.renewalReminderMessage && (
+        <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>{subscriptionSummary.renewalReminderMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigateToSubscription(isBusiness ? 'business' : 'pro')}
+            className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Renew {currentPlan.toUpperCase()}
+          </button>
+        </div>
+      )}
 
       {/* Expired Subscription Notice */}
       {!isAdmin && subscriptionSummary?.status === 'EXPIRED' && (
@@ -208,18 +310,18 @@ export const DashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* 2. MINI STARTER PLAN & UPGRADE ACCESS */}
-      <div className="p-1 rounded-2xl bg-[#060C18] border border-[#101E34] grid grid-cols-3 gap-1">
+      {/* 2. UNIFIED PLAN SWITCHER BAR */}
+      <div className={`p-1 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} grid grid-cols-3 gap-1 transition-colors duration-300`}>
         <button
           type="button"
           onClick={() => (isAdmin ? void changePlan('mini') : navigateToSubscription('pro'))}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isMini
               ? 'bg-gradient-to-r from-[#00F0FF] to-[#00D2FF] text-slate-950 font-black shadow-[0_0_18px_rgba(0,240,255,0.4)]'
-              : 'text-emerald-300 hover:text-white hover:bg-[#0c1626]'
+              : 'text-cyan-300 hover:text-white hover:bg-white/5'
           }`}
         >
-          <Crown className={`w-3.5 h-3.5 shrink-0 ${isMini ? 'text-slate-950' : 'text-emerald-400'}`} />
+          <Crown className={`w-3.5 h-3.5 shrink-0 ${isMini ? 'text-slate-950' : 'text-cyan-400'}`} />
           <span>MINI</span>
           <span className="text-[10px] font-mono opacity-80">(FREE)</span>
         </button>
@@ -236,17 +338,17 @@ export const DashboardView: React.FC = () => {
           }}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isPro
-              ? 'bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black shadow-[0_0_18px_rgba(0,240,255,0.4)]'
-              : 'text-cyan-300 hover:text-white hover:bg-[#0c1626]'
+              ? 'bg-gradient-to-r from-fuchsia-400 to-purple-500 text-slate-950 font-black shadow-[0_0_18px_rgba(217,70,239,0.45)]'
+              : 'text-fuchsia-300 hover:text-white hover:bg-white/5'
           }`}
         >
           {isProUnlocked ? (
-            <Zap className={`w-3.5 h-3.5 shrink-0 ${isPro ? 'text-slate-950' : 'text-cyan-400'}`} />
+            <Zap className={`w-3.5 h-3.5 shrink-0 ${isPro ? 'text-slate-950' : 'text-fuchsia-400'}`} />
           ) : (
-            <Lock className="w-3 h-3 text-cyan-400/80 shrink-0" />
+            <Lock className="w-3 h-3 text-fuchsia-400/80 shrink-0" />
           )}
           <span>PRO</span>
-          <span className={`text-[10px] font-mono tabular-nums ${isPro ? 'text-slate-950/80' : 'text-cyan-300'}`}>
+          <span className={`text-[10px] font-mono tabular-nums ${isPro ? 'text-slate-950/80' : 'text-fuchsia-300'}`}>
             {isAdmin
               ? isPro
                 ? 'ACTIVE'
@@ -271,8 +373,8 @@ export const DashboardView: React.FC = () => {
           }}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isBusiness
-              ? 'bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black shadow-[0_0_18px_rgba(251,191,36,0.4)]'
-              : 'text-amber-300 hover:text-amber-200 hover:bg-[#16130b]'
+              ? 'bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black shadow-[0_0_18px_rgba(251,191,36,0.45)]'
+              : 'text-amber-300 hover:text-amber-200 hover:bg-white/5'
           }`}
         >
           {isBusinessUnlocked ? (
@@ -294,8 +396,8 @@ export const DashboardView: React.FC = () => {
         </button>
       </div>
 
-      {/* 3. BOT STATUS CARD (Matching Screenshot Mockup) */}
-      <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-[#060C18] via-[#050A16] to-[#091528] border border-cyan-500/40 shadow-[0_10px_30px_rgba(0,0,0,0.5)] flex items-center justify-between gap-3 relative overflow-hidden">
+      {/* 3. BOT STATUS CARD */}
+      <div className={`p-4 sm:p-5 rounded-3xl ${pt.statusCardBg} border ${pt.statusCardBorder} shadow-[0_10px_30px_rgba(0,0,0,0.5)] flex items-center justify-between gap-3 relative overflow-hidden transition-colors duration-300`}>
         {/* Left Status Info */}
         <div className="space-y-1 z-10">
           <div className="flex items-center gap-2">
@@ -303,7 +405,7 @@ export const DashboardView: React.FC = () => {
               <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-emerald-500'} opacity-75`} />
               <span className={`relative inline-flex rounded-full h-3 w-3 ${isOnline ? 'bg-emerald-400 shadow-[0_0_10px_#34d399]' : 'bg-emerald-500 shadow-[0_0_10px_#10b981]'}`} />
             </span>
-            <span className={`font-black text-sm sm:text-base tracking-wider ${isOnline ? 'text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)]' : 'text-emerald-400 drop-shadow-[0_0_10px_rgba(16,185,129,0.6)]'}`}>
+            <span className="font-black text-sm sm:text-base tracking-wider text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)]">
               {isOnline ? 'BOT ONLINE' : 'BOT OFFLINE'}
             </span>
           </div>
@@ -322,7 +424,7 @@ export const DashboardView: React.FC = () => {
                   soundFX.playClick();
                   setActiveTab('deployments');
                 }}
-                className="text-xs text-cyan-400 hover:text-cyan-300 font-bold flex items-center gap-1 hover:underline"
+                className={`text-xs ${pt.accentText} ${pt.accentTextHover} font-bold flex items-center gap-1 hover:underline cursor-pointer`}
               >
                 <span>Pair device now</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -334,18 +436,18 @@ export const DashboardView: React.FC = () => {
                     soundFX.playClick();
                     setOpenEditBotModal(true);
                   }}
-                  className="px-3 py-1 rounded-lg bg-gradient-to-r from-cyan-500/25 to-blue-500/25 border border-cyan-400/60 text-[11px] text-cyan-300 font-bold hover:bg-cyan-500/35 flex items-center gap-1.5 shadow-[0_0_15px_rgba(0,240,255,0.3)] transition-all"
+                  className={`px-3 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${pt.accentOutlineBtn}`}
                   title="Customize Bot Logo, Prefix & Automations"
                 >
-                  <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Edit Bot & Logo</span>
+                  <Sliders className={`w-3.5 h-3.5 ${pt.iconAccentText}`} />
+                  <span>Edit Bot &amp; Logo</span>
                 </button>
                 <button
                   onClick={() => {
                     soundFX.playClick();
                     restartBot();
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-[#0e1d32] border border-[#1b2f48] text-[11px] text-cyan-400 font-mono hover:bg-[#132742]"
+                  className={`px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-[11px] ${pt.accentText} font-mono hover:bg-white/10 cursor-pointer`}
                 >
                   Restart
                 </button>
@@ -354,7 +456,7 @@ export const DashboardView: React.FC = () => {
                     soundFX.playClick();
                     stopBot();
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-[11px] text-rose-300 font-mono hover:bg-rose-500/25 font-bold"
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-[11px] text-rose-300 font-mono hover:bg-rose-500/25 font-bold cursor-pointer"
                 >
                   Stop
                 </button>
@@ -365,20 +467,20 @@ export const DashboardView: React.FC = () => {
 
         {/* Right Mini Robot Hologram Graphic */}
         <div className="shrink-0 z-10 pr-1">
-          <CyberBotHologram size="sm" isOnline={isOnline} />
+          <CyberBotHologram size="sm" isOnline={isOnline} plan={currentPlan} />
         </div>
       </div>
 
-      {/* 4. STATISTICS CARDS (2x2 Grid Matching Screenshot Mockup) */}
+      {/* 4. STATISTICS CARDS (2x2 Grid) */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4">
         {/* 1. Active Bots */}
-        <div className="p-4 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-cyan-500/30 transition-all space-y-2">
-          <div className="w-9 h-9 rounded-xl bg-[#091526] border border-[#132640] text-cyan-400 flex items-center justify-center shadow-[0_0_12px_rgba(0,240,255,0.2)]">
+        <div className={`p-4 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} transition-all space-y-2`}>
+          <div className={`w-9 h-9 rounded-xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center`}>
             <Bot className="w-5 h-5" />
           </div>
           <div>
             <div className="text-[11px] text-slate-400">Active Bots</div>
-            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5">
+            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5 tabular-nums">
               {runningCount} <span className="text-xs font-normal text-slate-400">/ {maxSlots}</span>
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
@@ -393,15 +495,15 @@ export const DashboardView: React.FC = () => {
             soundFX.playCoin();
             setActiveTab('wallet');
           }}
-          className="p-4 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-purple-500/30 transition-all space-y-2 cursor-pointer group"
+          className={`p-4 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} transition-all space-y-2 cursor-pointer group`}
         >
-          <div className="w-9 h-9 rounded-xl bg-[#120D24] border border-[#231742] text-purple-400 flex items-center justify-center shadow-[0_0_12px_rgba(168,85,247,0.25)] group-hover:scale-105 transition-transform">
+          <div className={`w-9 h-9 rounded-xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-105 transition-transform`}>
             <Coins className="w-5 h-5" />
           </div>
           <div>
             <div className="text-[11px] text-slate-400">Wallet</div>
-            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5">
-              <span className="text-cyan-400 drop-shadow-[0_0_8px_rgba(0,240,255,0.4)]">{coins}</span>{' '}
+            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5 tabular-nums">
+              <span className={pt.accentText}>{coins}</span>{' '}
               <span className="text-xs font-normal text-slate-300">coins</span>
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
@@ -411,13 +513,13 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* 3. Uptime */}
-        <div className="p-4 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-blue-500/30 transition-all space-y-2">
-          <div className="w-9 h-9 rounded-xl bg-[#091526] border border-[#132640] text-blue-400 flex items-center justify-center shadow-[0_0_12px_rgba(59,130,246,0.2)]">
+        <div className={`p-4 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} transition-all space-y-2`}>
+          <div className={`w-9 h-9 rounded-xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center`}>
             <Clock className="w-5 h-5" />
           </div>
           <div>
             <div className="text-[11px] text-slate-400">Uptime</div>
-            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5">
+            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5 tabular-nums">
               {uptimeDisplay}
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
@@ -427,13 +529,13 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* 4. Socket Latency */}
-        <div className="p-4 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-cyan-500/30 transition-all space-y-2">
-          <div className="w-9 h-9 rounded-xl bg-[#091526] border border-[#132640] text-cyan-400 flex items-center justify-center shadow-[0_0_12px_rgba(0,240,255,0.2)]">
+        <div className={`p-4 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} transition-all space-y-2`}>
+          <div className={`w-9 h-9 rounded-xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center`}>
             <Gauge className="w-5 h-5" />
           </div>
           <div>
             <div className="text-[11px] text-slate-400">Latency</div>
-            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5">
+            <div className="text-xl sm:text-2xl font-black text-white font-mono mt-0.5 tabular-nums">
               {latencyDisplay}
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
@@ -443,24 +545,26 @@ export const DashboardView: React.FC = () => {
         </div>
       </div>
 
-      {/* 5. USAGE PROGRESS BARS (Vertical items with chevron '>' matching screenshot) */}
+      {/* 5. USAGE PROGRESS BARS */}
       <div className="space-y-3">
         {/* Media Downloads Bar */}
-        <div className="p-4 rounded-2xl bg-[#060C18] border border-[#101E34] space-y-3 hover:border-[#192f4c] transition-colors">
+        <div className={`p-4 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} space-y-3 transition-colors`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#130E26] border border-[#261845] text-purple-400 flex items-center justify-center shrink-0">
+              <div className={`w-9 h-9 rounded-xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center shrink-0`}>
                 <Music className="w-4 h-4" />
               </div>
               <div>
                 <div className="text-xs sm:text-sm font-bold text-white">Media Downloads</div>
-                <div className="text-[11px] text-slate-400">Today's usage</div>
+                <div className="text-[11px] text-slate-400">
+                  {isBusiness ? 'Unlimited Business Quota' : isPro ? 'PRO Daily Quota (1,000)' : "Today's usage"}
+                </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
               <div className="text-right">
-                <div className="text-xs sm:text-sm font-bold text-white font-mono">
+                <div className="text-xs sm:text-sm font-bold text-white font-mono tabular-nums">
                   {mediaUsed} / {isBusiness ? '∞' : mediaMax}
                 </div>
                 <div className="text-[10px] text-slate-400">Today</div>
@@ -470,30 +574,32 @@ export const DashboardView: React.FC = () => {
           </div>
 
           {/* Progress Bar */}
-          <div className="w-full h-1.5 rounded-full bg-[#0C1524] overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
             <div 
-              className="h-full bg-gradient-to-r from-blue-600 to-indigo-500 rounded-full transition-all duration-500"
-              style={{ width: `${mediaPercent}%` }}
+              className={`h-full ${pt.mediaBarGradient} rounded-full transition-all duration-500`}
+              style={{ width: `${isBusiness ? Math.max(12, mediaPercent) : mediaPercent}%` }}
             />
           </div>
         </div>
 
         {/* AI Chat Bar */}
-        <div className="p-4 rounded-2xl bg-[#060C18] border border-[#101E34] space-y-3 hover:border-[#192f4c] transition-colors">
+        <div className={`p-4 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} space-y-3 transition-colors`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#140D24] border border-[#281648] text-pink-400 flex items-center justify-center shrink-0">
+              <div className={`w-9 h-9 rounded-xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center shrink-0`}>
                 <Brain className="w-4 h-4" />
               </div>
               <div>
                 <div className="text-xs sm:text-sm font-bold text-white">AI Chat</div>
-                <div className="text-[11px] text-slate-400">Today's usage</div>
+                <div className="text-[11px] text-slate-400">
+                  {isBusiness ? 'Unlimited Business AI' : isPro ? 'PRO Daily Quota (5,000)' : "Today's usage"}
+                </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
               <div className="text-right">
-                <div className="text-xs sm:text-sm font-bold text-white font-mono">
+                <div className="text-xs sm:text-sm font-bold text-white font-mono tabular-nums">
                   {aiUsed} / {isBusiness ? '∞' : aiMax}
                 </div>
                 <div className="text-[10px] text-slate-400">Today</div>
@@ -503,19 +609,19 @@ export const DashboardView: React.FC = () => {
           </div>
 
           {/* Progress Bar */}
-          <div className="w-full h-1.5 rounded-full bg-[#0C1524] overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
             <div 
-              className="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full transition-all duration-500"
-              style={{ width: `${aiPercent}%` }}
+              className={`h-full ${pt.aiBarGradient} rounded-full transition-all duration-500`}
+              style={{ width: `${isBusiness ? Math.max(12, aiPercent) : aiPercent}%` }}
             />
           </div>
         </div>
       </div>
 
-      {/* 6. QUICK ACTIONS (Matching Screenshot Mockup) */}
+      {/* 6. QUICK ACTIONS (Unified Layout + Plan-Adapted Options) */}
       <div className="space-y-2.5">
         <h3 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5 tracking-wide">
-          <Zap className="w-4 h-4 text-cyan-400 fill-cyan-400" />
+          <Zap className={`w-4 h-4 ${pt.iconAccentText}`} />
           <span>Quick Actions</span>
         </h3>
 
@@ -529,21 +635,21 @@ export const DashboardView: React.FC = () => {
                 soundFX.playClick();
                 setOpenEditBotModal(true);
               }}
-              className="p-3.5 rounded-2xl bg-gradient-to-br from-cyan-950/50 via-[#0A162B] to-[#060C18] border border-cyan-400/60 hover:border-cyan-300 text-left transition-all group shadow-[0_0_20px_rgba(0,240,255,0.2)]"
+              className={`p-3.5 rounded-2xl ${pt.statusCardBg} border ${pt.statusCardBorder} text-left transition-all group cursor-pointer`}
             >
               <div className="flex items-center justify-between mb-2">
-                <div className="w-8 h-8 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+                <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
                   <Sliders className="w-4 h-4" />
                 </div>
-                <span className="px-1.5 py-0.5 rounded text-[8px] font-black bg-cyan-400 text-slate-950 uppercase font-mono tracking-wider">
+                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase font-mono tracking-wider ${pt.accentSolidBtn}`}>
                   ONLINE
                 </span>
               </div>
               <div className="text-xs font-black text-white flex items-center gap-1">
-                <span>Edit Bot & Logo</span>
-                <Sparkles className="w-3 h-3 text-cyan-400" />
+                <span>Edit Bot &amp; Logo</span>
+                <Sparkles className={`w-3 h-3 ${pt.iconAccentText}`} />
               </div>
-              <div className="text-[10px] text-cyan-300/80 mt-0.5">Customize your bot</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Customize your bot</div>
             </motion.button>
           )}
 
@@ -555,13 +661,13 @@ export const DashboardView: React.FC = () => {
               soundFX.playClick();
               setActiveTab('deployments');
             }}
-            className="p-3.5 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-cyan-500/40 text-left transition-all group"
+            className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
           >
             <div className="flex items-center justify-between mb-2">
-              <div className="w-8 h-8 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
                 <LinkIcon className="w-4 h-4" />
               </div>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-400 transition-colors" />
+              <ChevronRight className={`w-3.5 h-3.5 text-slate-400 transition-colors`} />
             </div>
             <div className="text-xs font-bold text-white">Pair Device</div>
             <div className="text-[10px] text-slate-400 mt-0.5">Connect WhatsApp</div>
@@ -575,13 +681,13 @@ export const DashboardView: React.FC = () => {
               soundFX.playClick();
               setOpenDeployModal(true);
             }}
-            className="p-3.5 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-purple-500/40 text-left transition-all group"
+            className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
           >
             <div className="flex items-center justify-between mb-2">
-              <div className="w-8 h-8 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
                 <Rocket className="w-4 h-4" />
               </div>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-purple-400 transition-colors" />
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 transition-colors" />
             </div>
             <div className="text-xs font-bold text-white">Deploy Bot</div>
             <div className="text-[10px] text-slate-400 mt-0.5">Start your bot</div>
@@ -595,15 +701,17 @@ export const DashboardView: React.FC = () => {
               soundFX.playClick();
               setActiveTab('templates');
             }}
-            className="p-3.5 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-blue-500/40 text-left transition-all group"
+            className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
           >
             <div className="flex items-center justify-between mb-2">
-              <div className="w-8 h-8 rounded-full bg-blue-500/15 border border-blue-500/30 text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
                 <LayoutGrid className="w-4 h-4" />
               </div>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-400 transition-colors" />
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 transition-colors" />
             </div>
-            <div className="text-xs font-bold text-white">Explore Templates</div>
+            <div className="text-xs font-bold text-white">
+              {isProOrBusiness ? 'PRO Templates' : 'Explore Templates'}
+            </div>
             <div className="text-[10px] text-slate-400 mt-0.5">Use ready-made</div>
           </motion.button>
 
@@ -615,48 +723,203 @@ export const DashboardView: React.FC = () => {
               soundFX.playCoin();
               setOpenCoinModal(true);
             }}
-            className="p-3.5 rounded-2xl bg-[#060C18] border border-[#101E34] hover:border-amber-500/40 text-left transition-all group"
+            className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
           >
             <div className="flex items-center justify-between mb-2">
-              <div className="w-8 h-8 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+              <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
                 <Coins className="w-4 h-4" />
               </div>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-400 transition-colors" />
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 transition-colors" />
             </div>
             <div className="text-xs font-bold text-white">Add Coins</div>
             <div className="text-[10px] text-slate-400 mt-0.5">Top up wallet</div>
           </motion.button>
+
+          {/* PRO & BUSINESS Extra Action: Voice & Settings */}
+          {isProOrBusiness && (
+            <motion.button
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => {
+                soundFX.playClick();
+                setActiveTab('settings');
+              }}
+              className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                  <Sliders className="w-4 h-4" />
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 transition-colors" />
+              </div>
+              <div className="text-xs font-bold text-white">Voice &amp; Prefix</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Advanced settings</div>
+            </motion.button>
+          )}
         </div>
       </div>
 
-      {/* 7. CALL DETECTOR & AUTO-REPLY MONITOR SECTION (Cyber Neon Style) */}
-      <div className="p-5 rounded-3xl bg-gradient-to-br from-[#060C18] via-[#040813] to-[#081224] border border-cyan-500/30 shadow-[0_10px_35px_rgba(0,0,0,0.5)] space-y-4">
+      {/* 6.5 BUSINESS SUITE OPTIONS (Adapts cleanly inside Mini layout when BUSINESS plan is active) */}
+      {isBusiness && (
+        <div className={`p-4 sm:p-5 rounded-3xl ${pt.statusCardBg} border ${pt.statusCardBorder} space-y-4 shadow-[0_10px_35px_rgba(0,0,0,0.45)]`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className={`w-9 h-9 rounded-xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center shrink-0`}>
+                <Building2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-white tracking-tight">
+                  Business Suite Options
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Manage your Business Store, YASHI Pay APK/Key, Business Bot &amp; Auto-Reply automation.
+                </p>
+              </div>
+            </div>
+            <span className={`self-start sm:self-auto px-2.5 py-1 rounded-full text-[10px] font-mono font-bold uppercase ${pt.featuredBadge}`}>
+              BUSINESS UNLOCKED
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              onClick={() => openBusinessSection('store')}
+              className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                  <Store className="w-4 h-4" />
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs font-bold text-white">Manage Bot Store</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Products &amp; Stock</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openBusinessSection('pay')}
+              className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                  <Smartphone className="w-4 h-4" />
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs font-bold text-white">YASHI Pay APK</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Bank Sync &amp; Keys</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openBusinessSection('connect')}
+              className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                  <LinkIcon className="w-4 h-4" />
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs font-bold text-white">Business Bot</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Dedicated Pairing</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                setActiveTab('autoreply-bot');
+              }}
+              className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                  <MessageSquareText className="w-4 h-4" />
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs font-bold text-white">Auto-Reply Bot</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Smart Reply Rules</div>
+            </button>
+
+            {isMasterGloryAdmin && (
+              <button
+                type="button"
+                onClick={() => openBusinessSection('auto-orders')}
+                className={`p-3.5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} text-left transition-all group cursor-pointer sm:col-span-2`}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className={`w-8 h-8 rounded-full ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                    <Crown className="w-4 h-4" />
+                  </div>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                </div>
+                <div className="text-xs font-bold text-white">Glory Bot Auto-Orders</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">Automated Guild &amp; Order Management</div>
+              </button>
+            )}
+          </div>
+
+          {/* Quick WhatsApp Pay Dispatch */}
+          <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="text-[11px] text-slate-300 font-mono">
+              Quick WhatsApp Dispatch: <span className={pt.accentText}>.payapk</span> &amp; <span className={pt.accentText}>.paykey</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={sendingPayApk}
+                onClick={handleQuickSendPayApk}
+                className={`px-3.5 py-2 rounded-xl border ${pt.accentOutlineBtn} text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingPayApk ? 'Sending APK...' : 'Send Pay APK (.payapk)'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={sendingPayKey}
+                onClick={handleQuickSendPayKey}
+                className={`px-3.5 py-2 rounded-xl ${pt.accentSolidBtn} text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{sendingPayKey ? 'Sending Key...' : 'Send Pay Key (.paykey)'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. CALL DETECTOR & AUTO-REPLY MONITOR SECTION */}
+      <div className={`p-5 rounded-3xl ${pt.statusCardBg} border ${pt.featuredCardBorder} shadow-[0_10px_35px_rgba(0,0,0,0.5)] space-y-4`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.3)]">
+            <div className={`w-10 h-10 rounded-2xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center shrink-0`}>
               <PhoneCall className="w-5 h-5 animate-pulse" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-bold text-sm sm:text-base text-white">
-                  Call Detector & Auto-Reply
+                  Call Detector &amp; Auto-Reply
                 </h3>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono font-bold uppercase">
                   ACTIVE
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                Rejects incoming WhatsApp calls & sends official .menu reply automatically.
+                Rejects incoming WhatsApp calls &amp; sends official .menu reply automatically.
               </p>
             </div>
           </div>
 
           <button
             onClick={handleToggleCallDetector}
-            className={`px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 self-start sm:self-auto ${
+            className={`px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer ${
               serverBotState?.config?.callDetectorEnabled ?? true
                 ? 'bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow-[0_0_15px_rgba(16,185,129,0.4)]'
-                : 'bg-[#0e1724] text-slate-400 hover:text-white border border-[#192b42]'
+                : 'bg-white/5 text-slate-400 hover:text-white border border-white/10'
             }`}
           >
             <span className={`w-2 h-2 rounded-full ${serverBotState?.config?.callDetectorEnabled ?? true ? 'bg-slate-950 animate-ping' : 'bg-slate-500'}`} />
@@ -666,28 +929,28 @@ export const DashboardView: React.FC = () => {
 
         {/* Stats Grid */}
         <div className="grid grid-cols-3 gap-2.5 pt-1">
-          <div className="p-3 rounded-2xl bg-[#030712] border border-[#101E34]">
+          <div className={`p-3 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder}`}>
             <div className="text-[10px] text-slate-400 uppercase tracking-wider">Incoming</div>
-            <div className="text-lg sm:text-xl font-black text-white font-mono mt-0.5">
+            <div className="text-lg sm:text-xl font-black text-white font-mono mt-0.5 tabular-nums">
               {serverBotState?.incomingCallsCount ?? 0}
             </div>
-            <div className="text-[10px] text-cyan-400">Events</div>
+            <div className={`text-[10px] ${pt.accentText}`}>Events</div>
           </div>
 
-          <div className="p-3 rounded-2xl bg-[#030712] border border-[#101E34]">
+          <div className={`p-3 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder}`}>
             <div className="text-[10px] text-slate-400 uppercase tracking-wider">Rejected</div>
-            <div className="text-lg sm:text-xl font-black text-emerald-400 font-mono mt-0.5">
+            <div className="text-lg sm:text-xl font-black text-emerald-400 font-mono mt-0.5 tabular-nums">
               {serverBotState?.callsRejectedCount ?? 0}
             </div>
             <div className="text-[10px] text-emerald-400/80">Confirmed</div>
           </div>
 
-          <div className="p-3 rounded-2xl bg-[#030712] border border-[#101E34]">
+          <div className={`p-3 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder}`}>
             <div className="text-[10px] text-slate-400 uppercase tracking-wider">Auto-Replied</div>
-            <div className="text-lg sm:text-xl font-black text-cyan-400 font-mono mt-0.5">
+            <div className={`text-lg sm:text-xl font-black ${pt.accentText} font-mono mt-0.5 tabular-nums`}>
               {serverBotState?.autoRepliesSentCount ?? (serverBotState?.incomingCallsCount ?? 0)}
             </div>
-            <div className="text-[10px] text-cyan-400/80">Sent</div>
+            <div className={`text-[10px] ${pt.accentText} opacity-80`}>Sent</div>
           </div>
         </div>
 
@@ -697,9 +960,9 @@ export const DashboardView: React.FC = () => {
             <div className="text-[11px] font-bold text-slate-300">Recent Call Events:</div>
             <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
               {serverBotState.recentCalls.map((call, idx) => (
-                <div key={call.id || idx} className="flex items-center justify-between p-2.5 rounded-xl bg-[#030712] border border-[#101E34] text-[11px] font-mono">
+                <div key={call.id || idx} className={`flex items-center justify-between p-2.5 rounded-xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} text-[11px] font-mono`}>
                   <div className="flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                    <span className={`w-1.5 h-1.5 rounded-full ${pt.bottomNavActiveBar}`} />
                     <span className="text-white font-bold">+{call.from.split('@')[0]}</span>
                     <span className="text-slate-400 text-[10px]">{call.timestamp}</span>
                   </div>
@@ -710,7 +973,7 @@ export const DashboardView: React.FC = () => {
                       </span>
                     )}
                     {call.replied && (
-                      <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[9px]">
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] ${pt.featuredBadge}`}>
                         Replied
                       </span>
                     )}
@@ -726,10 +989,10 @@ export const DashboardView: React.FC = () => {
       <WhatsAppMenuInteractivePreview />
 
       {/* 8. ACTIVE BOT CONTROLS & ENGINE SETTINGS */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-[#060C18] border border-[#101E34] space-y-3">
+      <div className={`p-4 sm:p-5 rounded-2xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} space-y-3`}>
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-            <Sliders className="w-3.5 h-3.5 text-cyan-400" />
+            <Sliders className={`w-3.5 h-3.5 ${pt.iconAccentText}`} />
             <span>Active Engine Controls</span>
           </h3>
           <span className="text-[11px] text-slate-400 font-mono">
@@ -741,15 +1004,15 @@ export const DashboardView: React.FC = () => {
           {/* Operating Mode */}
           <button
             onClick={handleToggleMode}
-            className={`p-3 rounded-xl border text-left transition-all ${
+            className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
               serverBotState?.config.mode === 'public'
-                ? 'bg-cyan-500/10 border-cyan-500/30 text-white'
-                : 'bg-[#081220] border-[#162740] text-slate-300'
+                ? pt.accentOutlineBtn
+                : 'bg-white/5 border-white/10 text-slate-300'
             }`}
           >
             <div className="text-[10px] text-slate-400">Operating Mode</div>
-            <div className="text-xs font-bold mt-0.5 flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.mode === 'public' ? 'bg-cyan-400' : 'bg-amber-400'}`} />
+            <div className="text-xs font-bold mt-0.5 flex items-center gap-1.5 text-white">
+              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.mode === 'public' ? pt.bottomNavActiveBar : 'bg-amber-400'}`} />
               <span className="capitalize">{serverBotState?.config.mode || 'Public'}</span>
             </div>
           </button>
@@ -757,14 +1020,14 @@ export const DashboardView: React.FC = () => {
           {/* Anti-Link */}
           <button
             onClick={handleToggleAntiLink}
-            className={`p-3 rounded-xl border text-left transition-all relative ${
+            className={`p-3 rounded-xl border text-left transition-all relative cursor-pointer ${
               serverBotState?.config.antiLink && isProUnlocked
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-white'
-                : 'bg-[#081220] border-[#162740] text-slate-300'
+                : 'bg-white/5 border-white/10 text-slate-300'
             }`}
           >
             {!isProUnlocked && (
-              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-purple-500/20 text-[9px] font-mono text-purple-300 inline-flex items-center gap-0.5">
+              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-[9px] font-mono text-fuchsia-300 inline-flex items-center gap-0.5">
                 <Lock className="w-2.5 h-2.5" />
                 <span>PRO</span>
               </span>
@@ -779,14 +1042,14 @@ export const DashboardView: React.FC = () => {
           {/* Anti-Spam */}
           <button
             onClick={handleToggleAntiSpam}
-            className={`p-3 rounded-xl border text-left transition-all relative ${
+            className={`p-3 rounded-xl border text-left transition-all relative cursor-pointer ${
               serverBotState?.config.antiSpam && isProUnlocked
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-white'
-                : 'bg-[#081220] border-[#162740] text-slate-300'
+                : 'bg-white/5 border-white/10 text-slate-300'
             }`}
           >
             {!isProUnlocked && (
-              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-purple-500/20 text-[9px] font-mono text-purple-300 inline-flex items-center gap-0.5">
+              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-[9px] font-mono text-fuchsia-300 inline-flex items-center gap-0.5">
                 <Lock className="w-2.5 h-2.5" />
                 <span>PRO</span>
               </span>
@@ -801,15 +1064,15 @@ export const DashboardView: React.FC = () => {
           {/* Auto Read Status */}
           <button
             onClick={handleToggleAutoStatus}
-            className={`p-3 rounded-xl border text-left transition-all ${
+            className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
               serverBotState?.config.autoReadStatus
-                ? 'bg-cyan-500/10 border-cyan-500/30 text-white'
-                : 'bg-[#081220] border-[#162740] text-slate-300'
+                ? pt.accentOutlineBtn
+                : 'bg-white/5 border-white/10 text-slate-300'
             }`}
           >
             <div className="text-[10px] text-slate-400">Auto Story Viewer</div>
-            <div className="text-xs font-bold mt-0.5 flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.autoReadStatus ? 'bg-cyan-400' : 'bg-slate-500'}`} />
+            <div className="text-xs font-bold mt-0.5 flex items-center gap-1.5 text-white">
+              <span className={`w-2 h-2 rounded-full ${serverBotState?.config.autoReadStatus ? pt.bottomNavActiveBar : 'bg-slate-500'}`} />
               <span>{serverBotState?.config.autoReadStatus ? 'Active' : 'Off'}</span>
             </div>
           </button>
@@ -833,21 +1096,25 @@ export const DashboardView: React.FC = () => {
               soundFX.playClick();
               setActiveTab('deployments');
             }}
-            className="text-xs text-cyan-400 hover:text-cyan-300 font-semibold hover:underline"
+            className={`text-xs ${pt.accentText} ${pt.accentTextHover} font-semibold hover:underline cursor-pointer`}
           >
             Manage details
           </button>
         </div>
 
         {bots.length === 0 ? (
-          <div className="p-6 text-center rounded-3xl bg-[#060C18] border border-[#101E34] space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center mx-auto shadow-[0_0_15px_rgba(0,240,255,0.3)]">
+          <div className={`p-6 text-center rounded-3xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} space-y-3`}>
+            <div className={`w-12 h-12 rounded-2xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} ${pt.iconAccentText} flex items-center justify-center mx-auto`}>
               <Bot className="w-6 h-6" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">No Running Bots Yet</h3>
               <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                Connect your WhatsApp number with an 8-digit pairing code to launch <span className="text-cyan-400 font-bold">{isPro ? 'YASHI HALLS PRO' : isBusiness ? 'YASHI HALLS BUSINESS' : 'YASHI HALLS MINI'}</span> 24/7!
+                Connect your WhatsApp number with an 8-digit pairing code to launch{' '}
+                <span className={`${pt.accentText} font-bold`}>
+                  {isPro ? 'YASHI HALLS PRO' : isBusiness ? 'YASHI HALLS BUSINESS' : 'YASHI HALLS MINI'}
+                </span>{' '}
+                24/7!
               </p>
             </div>
             <button
@@ -855,7 +1122,7 @@ export const DashboardView: React.FC = () => {
                 soundFX.playClick();
                 setActiveTab('deployments');
               }}
-              className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs uppercase tracking-wider shadow-[0_0_15px_rgba(0,240,255,0.4)]"
+              className={`px-5 py-2 rounded-xl ${pt.accentSolidBtn} font-black text-xs uppercase tracking-wider cursor-pointer`}
             >
               Pair WhatsApp Device
             </button>
@@ -865,11 +1132,11 @@ export const DashboardView: React.FC = () => {
             {bots.map((bot) => (
               <div
                 key={bot.id}
-                className="p-4 rounded-3xl bg-[#060C18] border border-[#101E34] hover:border-cyan-500/30 transition-all space-y-3"
+                className={`p-4 rounded-3xl ${pt.surfaceCardBg} border ${pt.surfaceCardBorder} ${pt.surfaceCardHoverBorder} transition-all space-y-3`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+                    <div className={`w-10 h-10 rounded-2xl ${pt.iconBoxBg} border ${pt.iconBoxBorder} flex items-center justify-center ${pt.iconAccentText} shrink-0`}>
                       <Bot className="w-5 h-5" />
                     </div>
                     <div>
@@ -880,7 +1147,7 @@ export const DashboardView: React.FC = () => {
                         }`}>
                           {bot.status}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-[9px] font-mono text-cyan-300 font-bold">
+                        <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold ${pt.featuredBadge}`}>
                           {isBusiness ? 'BUSINESS' : isPro ? 'PRO TIER' : 'MINI TIER'}
                         </span>
                       </div>
@@ -896,9 +1163,9 @@ export const DashboardView: React.FC = () => {
                         soundFX.playClick();
                         setOpenTerminalBot(bot);
                       }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0e1d32] hover:bg-[#132742] border border-[#192b42] text-slate-200 text-xs font-mono"
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-mono cursor-pointer"
                     >
-                      <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                      <Terminal className={`w-3.5 h-3.5 ${pt.iconAccentText}`} />
                       <span>Logs</span>
                     </button>
                     <button
@@ -906,7 +1173,7 @@ export const DashboardView: React.FC = () => {
                         soundFX.playClick();
                         restartBot();
                       }}
-                      className="p-2 rounded-xl bg-[#0e1d32] hover:bg-[#132742] border border-[#192b42] text-slate-300 hover:text-white"
+                      className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white cursor-pointer"
                       title="Restart"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
@@ -916,7 +1183,7 @@ export const DashboardView: React.FC = () => {
                         soundFX.playClick();
                         toggleBotState();
                       }}
-                      className={`p-2 rounded-xl border ${
+                      className={`p-2 rounded-xl border cursor-pointer ${
                         bot.status === 'running'
                           ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
                           : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
@@ -928,14 +1195,14 @@ export const DashboardView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#0e1826] text-xs">
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-xs">
                   <div>
                     <span className="text-[10px] text-slate-400 block">RAM</span>
                     <span className="font-mono text-white text-[11px]">{bot.ramUsedMb} / {bot.ramMaxMb} MB</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 block">Tier Features</span>
-                    <span className="font-mono text-cyan-400 text-[11px]">{isBusiness ? 'All Fleet Access' : isPro ? 'All 20+ PRO Commands' : 'Basic Suite (MINI)'}</span>
+                    <span className={`font-mono ${pt.accentText} text-[11px]`}>{isBusiness ? 'All Fleet Access' : isPro ? 'All 20+ PRO Commands' : 'Basic Suite (MINI)'}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 block">Uptime</span>
@@ -949,15 +1216,15 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* 10. OFFICIAL SHOWCASE CARD (Branded YASHI HALLS) */}
-      <div className="rounded-3xl bg-[#060C18] border border-cyan-500/30 p-5 space-y-3.5 shadow-xl relative overflow-hidden">
+      <div className={`rounded-3xl ${pt.surfaceCardBg} border ${pt.featuredCardBorder} p-5 space-y-3.5 shadow-xl relative overflow-hidden`}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-cyan-400 animate-spin" />
+            <Sparkles className={`w-4 h-4 ${pt.iconAccentText} animate-spin`} />
             <h3 className="font-bold text-sm text-white">
               Official YASHI HALLS Platform
             </h3>
           </div>
-          <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 text-[9px] font-mono font-bold uppercase">
+          <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase ${pt.featuredBadge}`}>
             FEATURED
           </span>
         </div>
@@ -966,7 +1233,7 @@ export const DashboardView: React.FC = () => {
           High-performance multi-device userbot architecture with high uptime, lightning fast command dispatch, and smart YASHI AI across MINI, PRO, and BUSINESS plans.
         </p>
 
-        <div className="w-full h-48 sm:h-64 rounded-2xl overflow-hidden border border-[#162740] relative bg-[#040814]">
+        <div className={`w-full h-48 sm:h-64 rounded-2xl overflow-hidden border ${pt.surfaceCardBorder} relative bg-black/40`}>
           <img
             src={APP_CONFIG.showcaseImageUrl}
             alt="YASHI HALLS Bot Showcase"
@@ -991,13 +1258,13 @@ export const DashboardView: React.FC = () => {
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
           <div className="text-[11px] font-mono text-slate-400">
-            Powered by <span className="text-cyan-400 font-bold">YASHI HALLS</span>
+            Powered by <span className={`${pt.accentText} font-bold`}>YASHI HALLS</span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               onClick={() => syncBotProfilePic()}
-              className="px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 text-xs font-bold transition-all"
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${pt.accentOutlineBtn}`}
             >
               Sync Bot Logo
             </button>
@@ -1014,7 +1281,7 @@ export const DashboardView: React.FC = () => {
                 soundFX.playClick();
                 setActiveTab('deployments');
               }}
-              className="px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs uppercase tracking-wider"
+              className={`px-3.5 py-1.5 rounded-xl ${pt.accentSolidBtn} font-black text-xs uppercase tracking-wider cursor-pointer`}
             >
               Pairing
             </button>

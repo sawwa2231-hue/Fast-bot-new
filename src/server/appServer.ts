@@ -22,7 +22,7 @@ try {
   }
 } catch (e) {}
 
-import { botEngine, getBotEngine, autoBootAllRegisteredBots } from './botEngine';
+import { botEngine, getBotEngine, getAllBotEngines, autoBootAllRegisteredBots } from './botEngine';
 import {
   getSingleReplyPublicConfig,
   updateSingleReplyConfig,
@@ -706,6 +706,32 @@ async function startServer() {
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to clear session' });
+    }
+  });
+
+  // Unlink / Logout a Bot Session (supports admin ?sessionId=... or scoped user)
+  app.post('/api/bot/logout', requireAuthenticatedUser, async (req: Request, res: Response) => {
+    try {
+      const principal = (req as any).authPrincipal as AuthenticatedPrincipal | undefined;
+      const requestedSessionId = String(
+        req.query.sessionId || req.body?.sessionId || ''
+      ).trim();
+      const targetEngine =
+        principal?.isAdmin && requestedSessionId
+          ? getBotEngine(requestedSessionId)
+          : getEngineForReq(req);
+      const result = await targetEngine.clearSession();
+      if (principal?.isAdmin && requestedSessionId) {
+        adminStore.addAuditLog(
+          principal.email,
+          'ADMIN_UNLINK_BOT',
+          `Unlinked WhatsApp bot session: ${requestedSessionId}`,
+          requestedSessionId
+        );
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to logout session' });
     }
   });
 
@@ -2502,15 +2528,264 @@ async function startServer() {
     });
   });
 
+  const collectPairedBotsSnapshot = () => {
+    const sessionsDir = path.resolve(process.cwd(), 'data', 'sessions');
+    const sessionFolderNames = fs.existsSync(sessionsDir)
+      ? fs.readdirSync(sessionsDir).filter((f) => {
+          try {
+            return fs.statSync(path.join(sessionsDir, f)).isDirectory();
+          } catch {
+            return false;
+          }
+        })
+      : [];
+
+    const backups = adminStore.getSessionBackups() || {};
+    const liveEngines = getAllBotEngines();
+    const engineMap = new Map<string, ReturnType<typeof getBotEngine>>();
+    for (const item of liveEngines) {
+      const norm = item.sessionId === 'guest' || item.sessionId === 'default' ? 'primary' : item.sessionId;
+      engineMap.set(norm, item.engine);
+    }
+
+    const rawIds = new Set<string>([
+      ...sessionFolderNames,
+      ...Object.keys(backups),
+      ...Array.from(engineMap.keys()),
+    ]);
+
+    const normalizedIds = Array.from(
+      new Set<string>(
+        Array.from(rawIds).map((id) =>
+          id === 'guest' || id === 'default' ? 'primary' : id
+        )
+      )
+    );
+
+    const pairedList: any[] = [];
+
+    for (const id of normalizedIds) {
+      const engine = engineMap.get(id);
+      const state = engine ? engine.getState() : null;
+      const credsPath = path.join(sessionsDir, id, 'whatsapp_session', 'creds.json');
+      const configPath = path.join(sessionsDir, id, 'bot_config.json');
+
+      let filePhone: string | null = null;
+      let whatsappName: string | null = null;
+      let isRegistered = false;
+      let lastModified: string | null = null;
+
+      const parseCredsRaw = (raw: string) => {
+        try {
+          const parsed = JSON.parse(raw);
+          if (
+            parsed &&
+            (parsed.registered === true ||
+              parsed.me?.id ||
+              parsed.account ||
+              (Array.isArray(parsed.signalIdentities) && parsed.signalIdentities.length > 0))
+          ) {
+            isRegistered = true;
+            if (parsed.me?.id) {
+              filePhone = parsed.me.id.split(':')[0].split('@')[0] || null;
+            }
+            const candidateName = parsed.me?.name || parsed.me?.notify;
+            if (typeof candidateName === 'string' && candidateName.trim()) {
+              whatsappName = candidateName.trim();
+            }
+          }
+        } catch {}
+      };
+
+      if (fs.existsSync(credsPath)) {
+        try {
+          const stat = fs.statSync(credsPath);
+          lastModified = stat.mtime.toISOString();
+          const raw = fs.readFileSync(credsPath, 'utf-8');
+          parseCredsRaw(raw);
+        } catch {}
+      }
+
+      const backupInfo =
+        backups[id] ||
+        (id === 'primary' ? backups['guest'] || backups['default'] : undefined);
+      if (!isRegistered && backupInfo && typeof backupInfo['creds.json'] === 'string') {
+        parseCredsRaw(backupInfo['creds.json']);
+      }
+
+      let diskConfig: any = null;
+      if (!state && fs.existsSync(configPath)) {
+        try {
+          diskConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+        } catch {}
+      }
+
+      const liveSockName =
+        engine?.sock?.user?.name || (engine?.sock?.user as any)?.notify || null;
+      if (typeof liveSockName === 'string' && liveSockName.trim()) {
+        whatsappName = liveSockName.trim();
+      }
+
+      const connStatus = state?.connectionStatus || 'disconnected';
+      const isOnline = Boolean(state?.isOnline || connStatus === 'connected');
+      const isActivelyConnecting =
+        connStatus === 'connecting' ||
+        connStatus === 'reconnecting' ||
+        connStatus === 'qr_ready' ||
+        connStatus === 'pairing_code_ready';
+
+      // Skip totally empty scratch folders that were never paired and aren't currently pairing
+      if (!isRegistered && !isOnline && !isActivelyConnecting && !backupInfo) {
+        continue;
+      }
+
+      const botCategory: 'standard' | 'autoreply' | 'business' = id.endsWith('__autoreply')
+        ? 'autoreply'
+        : id.endsWith('__business')
+          ? 'business'
+          : 'standard';
+
+      const baseUserId = id.replace(/__(business|autoreply)$/, '');
+      const { customer, subscription } =
+        subscriptionService.getSubscriptionSummaryForTenant(baseUserId);
+
+      const effectiveConfig = state?.config || diskConfig || {};
+      const plan: 'mini' | 'pro' | 'business' =
+        effectiveConfig.plan === 'business'
+          ? 'business'
+          : effectiveConfig.plan === 'pro'
+            ? 'pro'
+            : subscription?.plan || 'mini';
+
+      const displayPhone =
+        state?.pairedNumber ||
+        filePhone ||
+        (id.match(/^\d+$/) ? id : 'Unknown');
+
+      let singleReplyInfo: any = null;
+      if (botCategory === 'autoreply') {
+        try {
+          const sr = getSingleReplyPublicConfig(id);
+          singleReplyInfo = {
+            enabled: sr.enabled,
+            replyMode: sr.replyMode,
+            cooldownMinutes: sr.cooldownMinutes,
+            totalSent: sr.totalSent,
+            uniqueCustomersCount: sr.uniqueCustomersCount,
+            sendToGroups: sr.sendToGroups,
+          };
+        } catch {}
+      }
+
+      const defaultBotName =
+        botCategory === 'autoreply'
+          ? 'YASHI AUTO-REPLY'
+          : botCategory === 'business'
+            ? 'YASHI BUSINESS'
+            : 'YASHI HALLS';
+
+      const fallbackCustomerName =
+        customer?.username ||
+        subscription?.username ||
+        (baseUserId === 'primary' ? 'Master System Bot' : null);
+
+      const fallbackCustomerEmail =
+        customer?.email ||
+        subscription?.email ||
+        null;
+
+      pairedList.push({
+        id,
+        sessionId: id,
+        baseUserId,
+        pairedNumber: displayPhone,
+        whatsappName: whatsappName || null,
+        connectionStatus: connStatus,
+        isOnline,
+        isRegistered: isRegistered || Boolean(backupInfo),
+        botCategory,
+        plan,
+        botName: effectiveConfig.botName || defaultBotName,
+        botMode: effectiveConfig.mode === 'private' ? 'private' : 'public',
+        prefix: effectiveConfig.prefix || '.',
+        ownerNumber: effectiveConfig.ownerNumber || '94740712934',
+        customerId: customer?.id || subscription?.userId || (baseUserId !== 'primary' ? baseUserId : null),
+        customerName: fallbackCustomerName,
+        customerEmail: fallbackCustomerEmail,
+        customerCoins: typeof customer?.coins === 'number' ? customer.coins : null,
+        customerSuspended: Boolean(customer?.isSuspended),
+        subscriptionPlan: subscription?.plan || plan,
+        subscriptionStatus: subscription?.status || (plan === 'mini' ? 'FREE' : 'ACTIVE'),
+        subscriptionExpiresAt: subscription?.expiresAt || null,
+        subscriptionDaysRemaining: subscription?.daysRemaining ?? undefined,
+        uptimeSeconds: state?.uptimeSeconds || 0,
+        startedAt: state?.startedAt || null,
+        lastActive:
+          (isOnline ? new Date().toISOString() : null) ||
+          lastModified ||
+          customer?.lastActive ||
+          new Date().toISOString(),
+        totalMessagesReceived: state?.totalMessagesReceived || 0,
+        totalCommandsExecuted: state?.totalCommandsExecuted || 0,
+        totalAiQueries: state?.totalAiQueries || 0,
+        autoRepliesSentCount:
+          singleReplyInfo?.totalSent ?? state?.autoRepliesSentCount ?? 0,
+        voiceAutoRepliesSentCount: state?.voiceAutoRepliesSentCount || 0,
+        activeGroupCount: state?.activeGroupCount || 0,
+        mediaRequestsUsed: state?.quotas?.mediaRequestsUsed || 0,
+        aiRequestsUsed: state?.quotas?.aiRequestsUsed || 0,
+        singleReplyInfo,
+      });
+    }
+
+    pairedList.sort((a, b) => {
+      if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+      const aConnecting = a.connectionStatus === 'connecting' || a.connectionStatus === 'reconnecting';
+      const bConnecting = b.connectionStatus === 'connecting' || b.connectionStatus === 'reconnecting';
+      if (aConnecting !== bConnecting) return aConnecting ? -1 : 1;
+      return Date.parse(b.lastActive || '') - Date.parse(a.lastActive || '');
+    });
+
+    const onlineBots = pairedList.filter((b) => b.isOnline);
+    const uniqueCustomersConnected = new Set(
+      onlineBots.map((b) => (b.customerEmail || b.customerId || b.baseUserId || b.sessionId).toLowerCase())
+    ).size;
+
+    const summary = {
+      onlineCount: onlineBots.length,
+      totalCount: pairedList.length,
+      registeredCount: pairedList.filter((b) => b.isRegistered).length,
+      uniqueCustomersConnected,
+      byCategory: {
+        standard: pairedList.filter((b) => b.botCategory === 'standard').length,
+        autoreply: pairedList.filter((b) => b.botCategory === 'autoreply').length,
+        business: pairedList.filter((b) => b.botCategory === 'business').length,
+      },
+      byPlan: {
+        mini: pairedList.filter((b) => b.plan === 'mini').length,
+        pro: pairedList.filter((b) => b.plan === 'pro').length,
+        business: pairedList.filter((b) => b.plan === 'business').length,
+      },
+    };
+
+    return { pairedList, summary };
+  };
+
   // Admin Overview Stats
   app.get('/api/admin/overview', verifyAdmin, (req: Request, res: Response) => {
     try {
       const stats = adminStore.getOverviewStats();
       const botState = botEngine.getState();
+      const { summary } = collectPairedBotsSnapshot();
       res.json({
         success: true,
         data: {
           ...stats,
+          activeBots: summary.onlineCount,
+          offlineBots: Math.max(0, summary.totalCount - summary.onlineCount),
+          connectedBotsOnline: summary.onlineCount,
+          totalPairedBots: summary.totalCount,
+          registeredBotsCount: summary.registeredCount,
           botConnectionStatus: botState.connectionStatus,
           isBotOnline: botState.isOnline,
           pairedNumber: botState.pairedNumber,
@@ -2535,65 +2810,72 @@ async function startServer() {
   // Admin Paired WhatsApp Bots & Connected Accounts list
   app.get('/api/admin/paired-bots', verifyAdmin, (req: Request, res: Response) => {
     try {
-      const sessionsDir = path.resolve(process.cwd(), 'data', 'sessions');
-      const pairedList: any[] = [];
-      const sessionFolderNames = fs.existsSync(sessionsDir)
-        ? fs.readdirSync(sessionsDir).filter((f) => {
-            try {
-              return fs.statSync(path.join(sessionsDir, f)).isDirectory();
-            } catch {
-              return false;
-            }
-          })
-        : [];
-
-      const backups = adminStore.getSessionBackups() || {};
-      const allIds = Array.from(new Set<string>([...sessionFolderNames, ...Object.keys(backups)]));
-
-      for (const id of allIds) {
-        const engine = getBotEngine(id);
-        const state = engine.getState();
-        const credsPath = path.join(sessionsDir, id, 'whatsapp_session', 'creds.json');
-        let filePhone: string | null = null;
-        let isRegistered = false;
-        let lastModified: string | null = null;
-
-        if (fs.existsSync(credsPath)) {
-          try {
-            const stat = fs.statSync(credsPath);
-            lastModified = stat.mtime.toISOString();
-            const raw = fs.readFileSync(credsPath, 'utf-8');
-            const parsed = JSON.parse(raw);
-            if (parsed && (parsed.registered || parsed.me?.id)) {
-              isRegistered = true;
-              filePhone = parsed.me?.id ? parsed.me.id.split(':')[0].split('@')[0] : null;
-            }
-          } catch {}
-        }
-
-        const backupInfo = backups[id];
-        const displayPhone = state.pairedNumber || filePhone || backupInfo?.phoneNumber || (id.match(/^\d+$/) ? id : 'Unknown');
-
-        pairedList.push({
-          id,
-          sessionId: id,
-          pairedNumber: displayPhone,
-          connectionStatus: state.connectionStatus,
-          isOnline: state.isOnline,
-          isRegistered: isRegistered || Boolean(backupInfo),
-          plan: state.config.plan || 'mini',
-          botName: state.config.botName || 'YASHI HALLS',
-          ownerNumber: state.config.ownerNumber || '94740712934',
-          uptimeSeconds: state.uptimeSeconds,
-          lastActive: lastModified || backupInfo?.timestamp || new Date().toISOString(),
-          totalMessagesReceived: state.totalMessagesReceived || 0,
-          totalCommandsExecuted: state.totalCommandsExecuted || 0,
-        });
-      }
-
-      res.json({ success: true, count: pairedList.length, data: pairedList });
+      const { pairedList, summary } = collectPairedBotsSnapshot();
+      res.json({
+        success: true,
+        count: pairedList.length,
+        onlineCount: summary.onlineCount,
+        summary,
+        data: pairedList,
+      });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to fetch paired bots' });
+    }
+  });
+
+  // Admin Reconnect a registered paired bot without touching its session credentials
+  app.post('/api/admin/paired-bots/reconnect', verifyAdmin, async (req: Request, res: Response) => {
+    try {
+      const sessionId = String(req.body?.sessionId || '').trim();
+      const adminEmail = (req as any).adminEmail || 'admin';
+      if (!sessionId) {
+        return res.status(400).json({ success: false, message: 'sessionId is required.' });
+      }
+      const engine = getBotEngine(sessionId);
+      if (!engine.hasExistingSession()) {
+        adminStore.restoreSessionBackup(sessionId, engine.sessionDir);
+      }
+      if (!engine.hasExistingSession()) {
+        return res.status(400).json({
+          success: false,
+          message: 'No saved WhatsApp credentials found for this session. User needs to pair again.',
+        });
+      }
+      const result = await engine.start();
+      adminStore.addAuditLog(
+        adminEmail,
+        'ADMIN_RECONNECT_BOT',
+        `Triggered reconnect for bot session: ${sessionId}`,
+        sessionId
+      );
+      res.json({
+        success: Boolean(result?.success ?? true),
+        message: result?.message || `Reconnect initiated for ${sessionId}`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to reconnect bot' });
+    }
+  });
+
+  // Admin Unlink / Clear a specific bot session
+  app.post('/api/admin/paired-bots/unlink', verifyAdmin, async (req: Request, res: Response) => {
+    try {
+      const sessionId = String(req.body?.sessionId || '').trim();
+      const adminEmail = (req as any).adminEmail || 'admin';
+      if (!sessionId) {
+        return res.status(400).json({ success: false, message: 'sessionId is required.' });
+      }
+      const engine = getBotEngine(sessionId);
+      const result = await engine.clearSession();
+      adminStore.addAuditLog(
+        adminEmail,
+        'ADMIN_UNLINK_BOT',
+        `Unlinked WhatsApp bot session: ${sessionId}`,
+        sessionId
+      );
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to unlink bot session' });
     }
   });
 

@@ -11,13 +11,16 @@ import {
   Settings,
   Link as LinkIcon,
   MessageSquareText,
-  ShieldAlert
+  ShieldAlert,
+  Store,
+  Smartphone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { APP_CONFIG } from '../data/initialData';
 import { AppTab } from '../types';
 import { soundFX } from '../utils/sound';
+import { getPlanTheme } from '../utils/planTheme';
 
 interface NavItem {
   id: AppTab;
@@ -46,8 +49,12 @@ export const SidebarDrawer: React.FC = () => {
     activeTab, 
     setActiveTab, 
     setOpenInviteModal,
-    isAdmin
+    isAdmin,
+    user
   } = useApp();
+
+  const pt = getPlanTheme(user.plan);
+  const isBusinessUnlocked = isAdmin || user.plan === 'business';
 
   const handleNavClick = (id: AppTab) => {
     soundFX.playClick();
@@ -88,13 +95,13 @@ export const SidebarDrawer: React.FC = () => {
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
             transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-            className="relative w-72 max-w-[80vw] h-full bg-[#060C18]/98 backdrop-blur-2xl border-r border-[#101E34] p-4 flex flex-col justify-between shadow-[0_0_50px_rgba(0,0,0,0.9)] z-10 overflow-y-auto"
+            className={`relative w-72 max-w-[80vw] h-full ${pt.sidebarBg} backdrop-blur-2xl border-r ${pt.sidebarBorder} p-4 flex flex-col justify-between shadow-[0_0_50px_rgba(0,0,0,0.9)] z-10 overflow-y-auto transition-colors duration-300`}
           >
             <div>
               {/* Header with User's Logo */}
-              <div className="flex items-center justify-between pb-6 pt-1 px-2 border-b border-[#1b2633] mb-4">
+              <div className="flex items-center justify-between pb-6 pt-1 px-2 border-b border-white/10 mb-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl overflow-hidden border border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.3)] bg-[#131d27] p-0.5">
+                  <div className={`w-9 h-9 rounded-xl overflow-hidden border ${pt.logoBorder} bg-[#131d27] p-0.5`}>
                     <img 
                       src={APP_CONFIG.logoUrl} 
                       alt="YASHI HALLS"
@@ -107,7 +114,7 @@ export const SidebarDrawer: React.FC = () => {
                   </div>
                   <div className="flex items-center font-black text-lg tracking-tight">
                     <span className="text-white">YASHI</span>
-                    <span className="text-cyan-400 ml-1">HALLS</span>
+                    <span className={`${pt.brandAccentText} ml-1`}>HALLS</span>
                   </div>
                 </div>
 
@@ -139,11 +146,11 @@ export const SidebarDrawer: React.FC = () => {
                       onClick={() => handleNavClick(item.id)}
                       className={`w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left whitespace-nowrap ${
                         isActive
-                          ? 'border border-cyan-500/70 bg-cyan-950/30 text-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.15)] font-bold'
-                          : 'border border-transparent text-slate-300 hover:text-white hover:bg-[#151f2b]'
+                          ? pt.sidebarActiveItem
+                          : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/5'
                       }`}
                     >
-                      <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-cyan-400' : 'text-slate-400'}`} />
+                      <Icon className={`w-5 h-5 shrink-0 ${isActive ? pt.sidebarActiveIcon : 'text-slate-400'}`} />
                       <span className="flex-1 truncate">{item.label}</span>
                       {item.badge && (
                         <span className="text-[10px] font-mono font-bold text-emerald-400 shrink-0">
@@ -153,6 +160,51 @@ export const SidebarDrawer: React.FC = () => {
                     </motion.button>
                   );
                 })}
+
+                {isBusinessUnlocked && (
+                  <div className="pt-2 mt-2 border-t border-white/10 space-y-1.5">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 font-bold px-3 py-1">
+                      BUSINESS SUITE
+                    </div>
+                    <motion.button
+                      whileHover={{ x: 4 }}
+                      whileTap={{ scale: 0.97 }}
+                      onClick={() => {
+                        soundFX.playClick();
+                        try {
+                          sessionStorage.setItem('yashi_biz_initial_tab', 'store');
+                        } catch {}
+                        setActiveTab('business-bot');
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left whitespace-nowrap ${
+                        activeTab === 'business-bot'
+                          ? pt.sidebarActiveItem
+                          : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <Store className={`w-5 h-5 shrink-0 ${activeTab === 'business-bot' ? pt.sidebarActiveIcon : 'text-amber-400'}`} />
+                      <span className="flex-1 truncate">Business Store &amp; Bot</span>
+                      <span className="text-[10px] font-mono font-bold text-amber-400 shrink-0">BIZ</span>
+                    </motion.button>
+                    <motion.button
+                      whileHover={{ x: 4 }}
+                      whileTap={{ scale: 0.97 }}
+                      onClick={() => {
+                        soundFX.playClick();
+                        try {
+                          sessionStorage.setItem('yashi_biz_initial_tab', 'pay');
+                        } catch {}
+                        setActiveTab('business-bot');
+                        setIsSidebarOpen(false);
+                      }}
+                      className="w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left whitespace-nowrap border border-transparent text-slate-300 hover:text-white hover:bg-white/5"
+                    >
+                      <Smartphone className="w-5 h-5 shrink-0 text-amber-400" />
+                      <span className="flex-1 truncate">YASHI Pay APK &amp; Key</span>
+                    </motion.button>
+                  </div>
+                )}
 
                 {/* VERIFIED MASTER ADMIN PANEL BUTTON */}
                 {isAdmin && (
@@ -194,10 +246,10 @@ export const SidebarDrawer: React.FC = () => {
             </div>
 
             {/* Footer info in drawer */}
-            <div className="pt-4 border-t border-[#1b2633] px-2 text-xs text-slate-400 space-y-2">
+            <div className="pt-4 border-t border-white/10 px-2 text-xs text-slate-400 space-y-2">
               <div className="flex items-center justify-between">
                 <span>YASHI HALLS Cloud</span>
-                <span className="text-cyan-400 font-mono font-bold">MINI • PRO • BIZ</span>
+                <span className={`${pt.accentText} font-mono font-bold`}>MINI • PRO • BIZ</span>
               </div>
               <div className="text-[11px] text-slate-400">
                 <a

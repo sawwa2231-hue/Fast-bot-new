@@ -13,9 +13,8 @@ import { BottomNav } from './components/BottomNav';
 import { WalletView } from './components/WalletView';
 import { SettingsView } from './components/SettingsView';
 import { DashboardView } from './components/DashboardView';
-import { ProDashboardView } from './components/ProDashboardView';
-import { BusinessDashboardView } from './components/BusinessDashboardView';
 import { SubscriptionPurchaseView } from './components/SubscriptionPurchaseView';
+import { getPlanTheme } from './utils/planTheme';
 import { DeploymentsView } from './components/DeploymentsView';
 import { BusinessBotView } from './components/BusinessBotView';
 import { SingleReplyBotView } from './components/SingleReplyBotView';
@@ -78,44 +77,14 @@ const MainAppContent: React.FC = () => {
     );
   }
 
-  const isStandaloneBusinessDashboard =
-    user.plan === 'business' && activeTab === 'dashboard';
-
-  const renderDashboardByPlan = () => {
-    if (user.plan === 'business') {
-      return <BusinessDashboardView />;
-    }
-    if (user.plan === 'pro') {
-      return <ProDashboardView />;
-    }
-    return <DashboardView />;
-  };
-
-  if (isStandaloneBusinessDashboard) {
-    return (
-      <div className="min-h-screen bg-[#050507] text-[#F5EFE6] font-sans relative overflow-x-hidden">
-        <SidebarDrawer />
-        <BusinessDashboardView />
-        <DeployBotModal />
-        <CoinPurchaseModal />
-        <TerminalLogsModal />
-        <BillingModal />
-        <PlanPurchaseModal />
-        <SupportModal />
-        <InviteModal />
-        <DeleteAccountModal />
-        <EditBotModal />
-        <ToastContainer />
-      </div>
-    );
-  }
+  const pt = getPlanTheme(user.plan);
 
   return (
-    <div className="min-h-screen bg-[#020612] text-slate-100 flex flex-col font-sans transition-colors duration-200 selection:bg-cyan-500/30 selection:text-cyan-300 relative overflow-x-hidden">
-      {/* Ambient background cyber neon glow orbs */}
-      <div className="fixed top-[-120px] left-[-100px] w-[500px] h-[500px] rounded-full bg-cyan-500/10 blur-[150px] pointer-events-none -z-0" />
-      <div className="fixed top-[30%] right-[-150px] w-[550px] h-[550px] rounded-full bg-purple-600/10 blur-[170px] pointer-events-none -z-0" />
-      <div className="fixed bottom-[-100px] left-[20%] w-[600px] h-[600px] rounded-full bg-blue-600/10 blur-[180px] pointer-events-none -z-0" />
+    <div className={`min-h-screen ${pt.appBg} text-slate-100 flex flex-col font-sans transition-colors duration-300 ${pt.selectionCls} relative overflow-x-hidden`}>
+      {/* Ambient background plan-themed neon glow orbs */}
+      <div className={`fixed top-[-120px] left-[-100px] w-[500px] h-[500px] rounded-full ${pt.orb1Bg} blur-[150px] pointer-events-none -z-0 transition-colors duration-500`} />
+      <div className={`fixed top-[30%] right-[-150px] w-[550px] h-[550px] rounded-full ${pt.orb2Bg} blur-[170px] pointer-events-none -z-0 transition-colors duration-500`} />
+      <div className={`fixed bottom-[-100px] left-[20%] w-[600px] h-[600px] rounded-full ${pt.orb3Bg} blur-[180px] pointer-events-none -z-0 transition-colors duration-500`} />
 
       <Header />
       <SidebarDrawer />
@@ -129,7 +98,7 @@ const MainAppContent: React.FC = () => {
             exit={{ opacity: 0, y: -10, filter: 'blur(4px)' }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
           >
-            {activeTab === 'dashboard' && renderDashboardByPlan()}
+            {activeTab === 'dashboard' && <DashboardView />}
             {(activeTab === 'subscription' || activeTab === 'billing' || activeTab === 'pricing') && (
               <SubscriptionPurchaseView />
             )}

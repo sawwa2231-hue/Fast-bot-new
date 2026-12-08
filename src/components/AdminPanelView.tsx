@@ -32,7 +32,12 @@ import {
   CreditCard,
   Eye,
   Landmark,
-  Clock
+  Clock,
+  Wifi,
+  WifiOff,
+  Phone,
+  Mail,
+  Calendar
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -44,7 +49,9 @@ import {
   AdminAuditLog, 
   AdminOverviewStats,
   AdminSubscriptionOverview,
-  ManualPaymentRequestItem
+  ManualPaymentRequestItem,
+  PairedBotAccount,
+  PairedBotsSummary
 } from '../types';
 import { VoiceAutoRepliesAdmin } from './VoiceAutoRepliesAdmin';
 import { AdminSiteDesignStudio } from './AdminSiteDesignStudio';
@@ -72,7 +79,14 @@ export const AdminPanelView: React.FC = () => {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
   const [customers, setCustomers] = useState<AdminCustomer[]>([]);
-  const [pairedBots, setPairedBots] = useState<any[]>([]);
+  const [pairedBots, setPairedBots] = useState<PairedBotAccount[]>([]);
+  const [pairedBotsSummary, setPairedBotsSummary] = useState<PairedBotsSummary | null>(null);
+  const [pairedBotStatusFilter, setPairedBotStatusFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE'>('ALL');
+  const [pairedBotTypeFilter, setPairedBotTypeFilter] = useState<'ALL' | 'mini' | 'pro' | 'business' | 'autoreply'>('ALL');
+  const [confirmUnlinkSessionId, setConfirmUnlinkSessionId] = useState<string | null>(null);
+  const [unlinkingSessionId, setUnlinkingSessionId] = useState<string | null>(null);
+  const [reconnectingSessionId, setReconnectingSessionId] = useState<string | null>(null);
+  const [lastPairedSyncAt, setLastPairedSyncAt] = useState<string | null>(null);
   const [purchases, setPurchases] = useState<PurchaseRequest[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [systemSettings, setSystemSettings] = useState<any>(null);
@@ -160,6 +174,8 @@ export const AdminPanelView: React.FC = () => {
         const d = await resPaired.json();
         if (d.success && Array.isArray(d.data)) {
           setPairedBots(d.data);
+          if (d.summary) setPairedBotsSummary(d.summary);
+          setLastPairedSyncAt(new Date().toLocaleTimeString());
         }
       }
       if (resSubOverview && resSubOverview.ok) {
@@ -273,9 +289,41 @@ export const AdminPanelView: React.FC = () => {
     }
   }, [isAdmin, addToast]);
 
+  const refreshLivePairedBots = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const headers = withAuthHeaders({ 'Content-Type': 'application/json' });
+      const [resPaired, resOverview] = await Promise.all([
+        fetch('/api/admin/paired-bots', { headers }),
+        fetch('/api/admin/overview', { headers }),
+      ]);
+      if (resPaired.ok) {
+        const d = await resPaired.json();
+        if (d.success && Array.isArray(d.data)) {
+          setPairedBots(d.data);
+          if (d.summary) setPairedBotsSummary(d.summary);
+          setLastPairedSyncAt(new Date().toLocaleTimeString());
+        }
+      }
+      if (resOverview.ok) {
+        const d = await resOverview.json();
+        if (d.success && d.data) setStats(d.data);
+      }
+    } catch {}
+  }, [isAdmin]);
+
   useEffect(() => {
     fetchAdminData();
   }, [fetchAdminData]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (activeTab !== 'paired-bots' && activeTab !== 'overview') return;
+    const timer = window.setInterval(() => {
+      refreshLivePairedBots();
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [isAdmin, activeTab, refreshLivePairedBots]);
 
   // If Not Authorized Master Admin: Strictly Block
   if (!isAdmin) {
@@ -635,6 +683,71 @@ export const AdminPanelView: React.FC = () => {
     );
   });
 
+  const formatUptimeLabel = (seconds?: number | null): string => {
+    const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+    if (sec === 0) return '0s';
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  };
+
+  const formatLastActiveLabel = (iso?: string | null): string => {
+    if (!iso) return 'Unknown';
+    const ms = Date.parse(iso);
+    if (Number.isNaN(ms)) return 'Unknown';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diffSec < 60) return 'Just now';
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return new Date(ms).toLocaleDateString();
+  };
+
+  const enrichedPairedBots: PairedBotAccount[] = pairedBots.map((b) => {
+    const baseLower = (b.baseUserId || '').toLowerCase();
+    const custIdLower = (b.customerId || '').toLowerCase();
+    const emailLower = (b.customerEmail || '').toLowerCase();
+    const matchedCustomer = customers.find((c) => {
+      const cId = (c.id || '').toLowerCase();
+      const cEmail = (c.email || '').toLowerCase();
+      const emailKey = cEmail ? `user_${cEmail.replace(/[^a-z0-9_-]/g, '_')}` : '';
+      return (
+        (cId && (cId === baseLower || cId === custIdLower)) ||
+        (emailKey && emailKey === baseLower) ||
+        (cEmail && emailLower && cEmail === emailLower)
+      );
+    });
+
+    const resolvedName =
+      matchedCustomer?.username && matchedCustomer.username !== 'Customer'
+        ? matchedCustomer.username
+        : b.customerName || b.whatsappName || (b.baseUserId === 'primary' ? 'Master System Bot' : 'Unregistered Account');
+
+    const resolvedEmail = matchedCustomer?.email || b.customerEmail || null;
+    const resolvedCoins = typeof matchedCustomer?.coins === 'number' ? matchedCustomer.coins : b.customerCoins;
+
+    return {
+      ...b,
+      customerName: resolvedName,
+      customerEmail: resolvedEmail,
+      customerCoins: resolvedCoins,
+      customerSuspended: Boolean(matchedCustomer?.isSuspended ?? b.customerSuspended),
+    };
+  });
+
+  const onlinePairedBots = enrichedPairedBots.filter(
+    (b) => b.isOnline || b.connectionStatus === 'connected'
+  );
+  const onlineBotsCount = stats?.connectedBotsOnline ?? pairedBotsSummary?.onlineCount ?? onlinePairedBots.length;
+  const totalPairedCount = Math.max(enrichedPairedBots.length, stats?.totalPairedBots ?? 0);
+  const uniqueOnlineUsersCount = new Set(
+    onlinePairedBots.map((b) => (b.customerEmail || b.customerId || b.baseUserId || b.sessionId).toLowerCase())
+  ).size;
+
   const pendingCount = purchases.filter((p) => p.status === 'PENDING').length;
   const subPendingCount = subOverview?.revenue?.pendingCount ?? 0;
 
@@ -655,7 +768,13 @@ export const AdminPanelView: React.FC = () => {
     {
       title: 'MANAGE',
       items: [
-        { id: 'paired-bots' as AdminTab, label: 'Paired WhatsApp Bots', icon: Cpu, badge: `${pairedBots.length}`, badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+        {
+          id: 'paired-bots' as AdminTab,
+          label: 'Connected Bots & Users',
+          icon: Cpu,
+          badge: onlineBotsCount > 0 ? `${onlineBotsCount} LIVE / ${totalPairedCount}` : `${totalPairedCount}`,
+          badgeClass: onlineBotsCount > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 text-slate-300 border-slate-700',
+        },
         { id: 'bot-studio' as AdminTab, label: 'Bot & Baileys Studio', icon: Bot, badge: 'CLUSTER', badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
         { id: 'voice' as AdminTab, label: 'Voice Auto-Replies', icon: Mic, badge: 'AUDIO', badgeClass: 'bg-pink-500/20 text-pink-300 border-pink-500/40' },
         { id: 'customers' as AdminTab, label: 'Users & Customers', icon: Users, badge: `${customers.length}`, badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
@@ -827,14 +946,32 @@ export const AdminPanelView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                setActiveTab('paired-bots');
+              }}
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold font-mono transition-all cursor-pointer ${
+                onlineBotsCount > 0
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                  : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+              }`}
+              title="View currently connected WhatsApp bots and user details"
+            >
+              <span className={`w-2 h-2 rounded-full ${onlineBotsCount > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+              <span>{onlineBotsCount} Connected</span>
+              <span className="text-[10px] text-slate-400">/ {totalPairedCount} Paired</span>
+            </button>
+
             <button
               onClick={() => {
                 soundFX.playClick();
                 fetchAdminData();
               }}
               disabled={isLoading}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-purple-950/40 hover:bg-purple-900/50 border border-purple-500/40 text-purple-300 text-xs font-bold font-mono transition-all"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-purple-950/40 hover:bg-purple-900/50 border border-purple-500/40 text-purple-300 text-xs font-bold font-mono transition-all cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
               <span>Refresh Data</span>
@@ -849,7 +986,27 @@ export const AdminPanelView: React.FC = () => {
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {/* Quick Metrics Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playClick();
+                setActiveTab('paired-bots');
+              }}
+              className="p-4 rounded-2xl bg-gradient-to-br from-[#081a24] to-[#09121e] border border-emerald-500/40 hover:border-emerald-400 text-left space-y-1 transition-all cursor-pointer"
+            >
+              <span className="text-[11px] text-emerald-300 font-mono flex items-center gap-1.5">
+                <Wifi className="w-3.5 h-3.5" />
+                <span>CONNECTED BOTS</span>
+              </span>
+              <div className="text-2xl font-black text-emerald-400 font-mono">
+                {onlineBotsCount} <span className="text-xs font-normal text-slate-400">/ {totalPairedCount}</span>
+              </div>
+              <span className="text-[10px] text-emerald-300/90 font-mono">
+                {uniqueOnlineUsersCount} Active Users Online →
+              </span>
+            </button>
+
             <div className="p-4 rounded-2xl bg-[#09121e] border border-[#17273d] space-y-1">
               <span className="text-[11px] text-slate-400 font-mono">TOTAL CUSTOMERS</span>
               <div className="text-2xl font-black text-white font-mono">{stats?.totalCustomers ?? customers.length}</div>
@@ -934,6 +1091,70 @@ export const AdminPanelView: React.FC = () => {
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* Live Currently Connected Bot Users Panel */}
+          <div className="p-5 rounded-3xl bg-[#081220] border border-emerald-500/30 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className={`w-2.5 h-2.5 rounded-full ${onlineBotsCount > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+                <h3 className="text-sm font-bold text-white">
+                  Currently Connected Bots &amp; Users ({onlinePairedBots.length} Online / {enrichedPairedBots.length} Paired)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('paired-bots')}
+                className="text-xs font-mono text-emerald-400 hover:underline cursor-pointer"
+              >
+                Open Full Connected Bots Console →
+              </button>
+            </div>
+
+            {onlinePairedBots.length === 0 ? (
+              <div className="p-6 rounded-2xl bg-[#0c1828] border border-[#162740] text-center text-xs font-mono text-slate-400">
+                No WhatsApp bots are currently online. Total saved/paired sessions: {enrichedPairedBots.length}.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {onlinePairedBots.slice(0, 6).map((bot) => {
+                  const phoneDisplay =
+                    bot.pairedNumber && bot.pairedNumber !== 'Unknown'
+                      ? (bot.pairedNumber.startsWith('+') ? bot.pairedNumber : `+${bot.pairedNumber}`)
+                      : 'Connected';
+                  return (
+                    <div
+                      key={`overview-live-${bot.sessionId}`}
+                      className="p-3.5 rounded-2xl bg-[#0b1828] border border-emerald-500/25 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">
+                            {bot.customerName || 'User'}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400 truncate">
+                            {bot.customerEmail || bot.baseUserId}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[9px] font-bold shrink-0">
+                          ONLINE
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs font-mono pt-1 border-t border-white/5">
+                        <span className="text-cyan-300 font-bold">{phoneDisplay}</span>
+                        <span className="text-amber-300 uppercase text-[10px] font-bold">
+                          {bot.botCategory === 'autoreply' ? 'AUTO-REPLY' : bot.plan}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                        <span>Uptime: {formatUptimeLabel(bot.uptimeSeconds)}</span>
+                        <span>{bot.totalMessagesReceived} msgs · {bot.totalCommandsExecuted} cmds</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1444,186 +1665,471 @@ export const AdminPanelView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB: PAIRED WHATSAPP BOTS */}
-      {activeTab === 'paired-bots' && (
-        <div className="space-y-4">
-          {/* Quick Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-cyan-500/30 space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono uppercase">PAIRED ACCOUNTS</span>
-              <div className="text-2xl font-black text-white font-mono">{pairedBots.length}</div>
-              <span className="text-[10px] text-cyan-400 font-mono">Active Bot Instances</span>
+      {/* TAB: CONNECTED WHATSAPP BOTS & USERS */}
+      {activeTab === 'paired-bots' && (() => {
+        const filteredBots = enrichedPairedBots.filter((b) => {
+          const isOnline = b.isOnline || b.connectionStatus === 'connected';
+          if (pairedBotStatusFilter === 'ONLINE' && !isOnline) return false;
+          if (pairedBotStatusFilter === 'OFFLINE' && isOnline) return false;
+          if (pairedBotTypeFilter === 'autoreply' && b.botCategory !== 'autoreply') return false;
+          if (
+            (pairedBotTypeFilter === 'mini' ||
+              pairedBotTypeFilter === 'pro' ||
+              pairedBotTypeFilter === 'business') &&
+            b.plan !== pairedBotTypeFilter
+          ) {
+            return false;
+          }
+          const q = searchQuery.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            (b.pairedNumber || '').toLowerCase().includes(q) ||
+            (b.whatsappName || '').toLowerCase().includes(q) ||
+            (b.customerName || '').toLowerCase().includes(q) ||
+            (b.customerEmail || '').toLowerCase().includes(q) ||
+            (b.sessionId || '').toLowerCase().includes(q) ||
+            (b.ownerNumber || '').toLowerCase().includes(q) ||
+            (b.botName || '').toLowerCase().includes(q)
+          );
+        });
+
+        const totalMessagesAll = enrichedPairedBots.reduce((acc, b) => acc + (b.totalMessagesReceived || 0), 0);
+        const totalCommandsAll = enrichedPairedBots.reduce((acc, b) => acc + (b.totalCommandsExecuted || 0), 0);
+        const miniCount = enrichedPairedBots.filter((b) => b.plan === 'mini' && b.botCategory !== 'autoreply').length;
+        const proCount = enrichedPairedBots.filter((b) => b.plan === 'pro' && b.botCategory !== 'autoreply').length;
+        const bizCount = enrichedPairedBots.filter((b) => b.plan === 'business' || b.botCategory === 'business').length;
+        const autoReplyCount = enrichedPairedBots.filter((b) => b.botCategory === 'autoreply').length;
+
+        return (
+          <div className="space-y-4">
+            {/* Summary Metrics Bar */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-[#071d20] to-[#09121e] border border-emerald-500/40 space-y-1">
+                <span className="text-[11px] text-emerald-300 font-mono uppercase flex items-center gap-1.5">
+                  <Wifi className="w-3.5 h-3.5" />
+                  <span>ONLINE BOTS NOW</span>
+                </span>
+                <div className="text-2xl font-black text-emerald-400 font-mono">
+                  {onlineBotsCount} <span className="text-sm font-normal text-slate-400">/ {enrichedPairedBots.length}</span>
+                </div>
+                <span className="text-[10px] text-emerald-300/90 font-mono">
+                  Active WhatsApp Sessions Live
+                </span>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#09121e] border border-cyan-500/30 space-y-1">
+                <span className="text-[11px] text-slate-400 font-mono uppercase flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>CONNECTED USERS</span>
+                </span>
+                <div className="text-2xl font-black text-white font-mono">
+                  {uniqueOnlineUsersCount} <span className="text-xs font-normal text-slate-400">Online Users</span>
+                </div>
+                <span className="text-[10px] text-cyan-400 font-mono">
+                  {enrichedPairedBots.length} Total Paired Bots
+                </span>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#09121e] border border-amber-500/30 space-y-1">
+                <span className="text-[11px] text-slate-400 font-mono uppercase">BY PLAN / BOT TYPE</span>
+                <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono font-bold">
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    MINI: {miniCount}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    PRO: {proCount}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    BIZ: {bizCount}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-pink-500/15 text-pink-300 border border-pink-500/30">
+                    AUTO: {autoReplyCount}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#09121e] border border-purple-500/30 space-y-1">
+                <span className="text-[11px] text-slate-400 font-mono uppercase">LIVE BOT ACTIVITY</span>
+                <div className="text-2xl font-black text-purple-300 font-mono">
+                  {totalMessagesAll.toLocaleString()} <span className="text-xs font-normal text-slate-400">msgs</span>
+                </div>
+                <span className="text-[10px] text-amber-300 font-mono">
+                  {totalCommandsAll.toLocaleString()} Commands Executed
+                </span>
+              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-emerald-500/30 space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono uppercase">ONLINE STATUS</span>
-              <div className="text-2xl font-black text-emerald-400 font-mono">
-                {pairedBots.filter((b) => b.isOnline || b.connectionStatus === 'connected').length} / {pairedBots.length}
+            {/* Filter & Search Toolbar */}
+            <div className="p-3.5 rounded-2xl bg-[#09121e] border border-[#162740] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'ALL', label: `All (${enrichedPairedBots.length})` },
+                      { id: 'ONLINE', label: `Online Now (${onlinePairedBots.length})` },
+                      { id: 'OFFLINE', label: `Disconnected (${enrichedPairedBots.length - onlinePairedBots.length})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setPairedBotStatusFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                        pairedBotStatusFilter === f.id
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-[#0d1828] text-slate-300 border border-[#1b2f4b] hover:border-slate-500'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'ALL', label: 'All Types' },
+                      { id: 'mini', label: 'MINI' },
+                      { id: 'pro', label: 'PRO' },
+                      { id: 'business', label: 'BUSINESS' },
+                      { id: 'autoreply', label: 'AUTO-REPLY' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setPairedBotTypeFilter(t.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                        pairedBotTypeFilter === t.id
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'bg-[#0d1828] text-slate-400 border border-[#1b2f4b] hover:text-white'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <span className="text-[10px] text-emerald-400 font-mono">Connected Baileys</span>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-[#060d18] border border-[#162740] rounded-xl px-3.5 py-2 text-xs text-white">
+                  <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search by Phone Number, User Name, Email, WhatsApp Name, Bot Name, or Session ID..."
+                    className="bg-transparent flex-1 focus:outline-none placeholder-slate-500 text-white font-mono"
+                  />
+                </div>
+                <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5 px-2">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>Auto-refreshing every 10s{lastPairedSyncAt ? ` · Updated ${lastPairedSyncAt}` : ''}</span>
+                </div>
+              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-amber-500/30 space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono uppercase">MESSAGES PROCESSED</span>
-              <div className="text-2xl font-black text-amber-400 font-mono">
-                {pairedBots.reduce((acc, b) => acc + (b.totalMessagesReceived || 0), 0)}
-              </div>
-              <span className="text-[10px] text-amber-300 font-mono">Across All Sessions</span>
-            </div>
+            {/* Paired Bots & Users Cards Grid */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {filteredBots.length === 0 ? (
+                <div className="col-span-full p-12 text-center text-xs text-slate-500 font-mono rounded-3xl bg-[#081220] border border-[#15273f]">
+                  No connected or paired WhatsApp bot accounts match your current filter.
+                </div>
+              ) : (
+                filteredBots.map((bot, idx) => {
+                  const isOnline = bot.isOnline || bot.connectionStatus === 'connected';
+                  const isConnecting =
+                    bot.connectionStatus === 'connecting' ||
+                    bot.connectionStatus === 'reconnecting' ||
+                    bot.connectionStatus === 'qr_ready' ||
+                    bot.connectionStatus === 'pairing_code_ready';
+                  const formattedPhone =
+                    bot.pairedNumber && bot.pairedNumber !== 'Unknown'
+                      ? (bot.pairedNumber.startsWith('+') ? bot.pairedNumber : `+${bot.pairedNumber}`)
+                      : 'Pending Pair';
+                  const waClean = bot.pairedNumber && bot.pairedNumber !== 'Unknown' ? bot.pairedNumber.replace(/\D/g, '') : '';
+                  const avatarChar = (bot.customerName || bot.whatsappName || 'U').charAt(0).toUpperCase();
+                  const categoryBadge =
+                    bot.botCategory === 'autoreply'
+                      ? { label: 'AUTO-REPLY BOT', cls: 'bg-pink-500/15 text-pink-300 border-pink-500/40' }
+                      : bot.botCategory === 'business'
+                        ? { label: 'BUSINESS BOT', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40' }
+                        : { label: 'MAIN BOT', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40' };
 
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-purple-500/30 space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono uppercase">COMMAND METRICS</span>
-              <div className="text-2xl font-black text-purple-400 font-mono">
-                {pairedBots.reduce((acc, b) => acc + (b.totalCommandsExecuted || 0), 0)}
-              </div>
-              <span className="text-[10px] text-purple-300 font-mono">Commands Triggered</span>
-            </div>
-          </div>
-
-          {/* Search bar */}
-          <div className="flex items-center gap-2 bg-[#09121e] border border-[#162740] rounded-2xl px-4 py-2.5 text-xs text-white">
-            <Search className="w-4 h-4 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search paired WhatsApp bots by Phone Number, Session ID, or Owner..."
-              className="bg-transparent flex-1 focus:outline-none placeholder-slate-500 text-white font-mono"
-            />
-          </div>
-
-          {/* Paired Bots Cards Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {pairedBots.filter((b) => {
-              const q = searchQuery.toLowerCase();
-              return (
-                (b.pairedNumber || '').toLowerCase().includes(q) ||
-                (b.sessionId || '').toLowerCase().includes(q) ||
-                (b.ownerNumber || '').toLowerCase().includes(q) ||
-                (b.botName || '').toLowerCase().includes(q)
-              );
-            }).length === 0 ? (
-              <div className="col-span-full p-12 text-center text-xs text-slate-500 font-mono rounded-3xl bg-[#081220] border border-[#15273f]">
-                No paired WhatsApp bot accounts found matching "{searchQuery}"
-              </div>
-            ) : (
-              pairedBots.filter((b) => {
-                const q = searchQuery.toLowerCase();
-                return (
-                  (b.pairedNumber || '').toLowerCase().includes(q) ||
-                  (b.sessionId || '').toLowerCase().includes(q) ||
-                  (b.ownerNumber || '').toLowerCase().includes(q) ||
-                  (b.botName || '').toLowerCase().includes(q)
-                );
-              }).map((bot, idx) => {
-                const isOnline = bot.isOnline || bot.connectionStatus === 'connected';
-                const formattedPhone = bot.pairedNumber !== 'Unknown' 
-                  ? (bot.pairedNumber.startsWith('+') ? bot.pairedNumber : `+${bot.pairedNumber}`) 
-                  : 'Pending Pair Code';
-                const waClean = bot.pairedNumber ? bot.pairedNumber.replace(/\D/g, '') : '';
-
-                return (
-                  <div
-                    key={`paired-bot-${bot.id}-${idx}`}
-                    className={`p-5 rounded-3xl border transition-all ${
-                      isOnline
-                        ? 'bg-gradient-to-br from-[#091729] to-[#0d1e34] border-cyan-500/40 shadow-[0_0_25px_rgba(6,182,212,0.15)]'
-                        : 'bg-[#081220] border-[#15273f]'
-                    } space-y-4`}
-                  >
-                    {/* Header */}
-                    <div className="flex items-center justify-between border-b border-[#14263e] pb-3">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-xs ${
-                          isOnline ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' : 'bg-slate-800 text-slate-400 border border-slate-700'
-                        }`}>
-                          📱
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-black text-white text-base">{formattedPhone}</span>
-                            <span className={`px-2 py-0.5 rounded-full font-mono text-[9px] font-bold uppercase ${
+                  return (
+                    <div
+                      key={`paired-bot-${bot.id}-${idx}`}
+                      className={`p-5 rounded-3xl border transition-all space-y-4 ${
+                        isOnline
+                          ? 'bg-gradient-to-br from-[#081929] to-[#0c1d31] border-emerald-500/40 shadow-[0_0_25px_rgba(16,185,129,0.12)]'
+                          : isConnecting
+                            ? 'bg-gradient-to-br from-[#16150a] to-[#0a1423] border-amber-500/40'
+                            : 'bg-[#081220] border-[#15273f]'
+                      }`}
+                    >
+                      {/* Top Header: Number, WhatsApp Profile, Status */}
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#14263e] pb-3.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 ${
                               isOnline
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 animate-pulse'
-                                : 'bg-slate-700/40 text-slate-400 border border-slate-600/40'
-                            }`}>
-                              {isOnline ? '🟢 ONLINE' : '🔴 DISCONNECTED'}
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : isConnecting
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  : 'bg-slate-800 text-slate-400 border border-slate-700'
+                            }`}
+                          >
+                            {isOnline ? <Wifi className="w-5 h-5" /> : <WifiOff className="w-5 h-5" />}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-black text-white text-base flex items-center gap-1.5">
+                                <Phone className="w-3.5 h-3.5 text-cyan-400" />
+                                <span>{formattedPhone}</span>
+                              </span>
+                              {bot.whatsappName && (
+                                <span className="text-xs font-semibold text-cyan-300 truncate max-w-[160px]">
+                                  (~{bot.whatsappName})
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400 font-mono mt-0.5 truncate">
+                              Bot: <strong className="text-white">{bot.botName}</strong> · Prefix:{' '}
+                              <span className="text-cyan-300">[ {bot.prefix || '.'} ]</span> · Mode:{' '}
+                              <span className="uppercase">{bot.botMode}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <span className={`px-2 py-0.5 rounded-lg border font-mono text-[9px] font-bold ${categoryBadge.cls}`}>
+                            {categoryBadge.label}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full font-mono text-[9px] font-bold uppercase border ${
+                              isOnline
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : isConnecting
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  : 'bg-slate-800 text-slate-400 border-slate-700'
+                            }`}
+                          >
+                            {isOnline
+                              ? '● ONLINE'
+                              : isConnecting
+                                ? `◌ ${bot.connectionStatus.replace(/_/g, ' ').toUpperCase()}`
+                                : '○ DISCONNECTED'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Connected Customer / Owner Details Block */}
+                      <div className="p-3.5 rounded-2xl bg-[#060e1a] border border-[#14263e] flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600 to-cyan-500 flex items-center justify-center text-white font-black text-xs shrink-0">
+                            {avatarChar}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-white truncate">
+                                {bot.customerName || 'Registered User'}
+                              </span>
+                              {bot.customerSuspended && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[9px] font-mono font-bold">
+                                  SUSPENDED
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 truncate">
+                              <Mail className="w-3 h-3 text-slate-500 shrink-0" />
+                              <span className="truncate">{bot.customerEmail || `Session ID: ${bot.baseUserId}`}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                          <span
+                            className={`px-2 py-1 rounded-lg border font-bold uppercase ${
+                              bot.plan === 'business'
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                : bot.plan === 'pro'
+                                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            }`}
+                          >
+                            {bot.plan.toUpperCase()} PLAN
+                          </span>
+                          {bot.subscriptionStatus === 'ACTIVE' && typeof bot.subscriptionDaysRemaining === 'number' && bot.subscriptionDaysRemaining < 9000 && (
+                            <span className="px-2 py-1 rounded-lg bg-[#0d1c2e] border border-[#1d3454] text-slate-300 flex items-center gap-1">
+                              <Calendar className="w-3 h-3 text-cyan-400" />
+                              <span>{bot.subscriptionDaysRemaining}d left</span>
+                            </span>
+                          )}
+                          {typeof bot.customerCoins === 'number' && (
+                            <span className="px-2 py-1 rounded-lg bg-[#0d1c2e] border border-amber-500/30 text-amber-300 font-bold">
+                              {bot.customerCoins} Coins
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Technical & Activity Grid */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono">
+                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
+                          <span className="text-[10px] text-slate-500 block">UPTIME / LAST ACTIVE</span>
+                          <span className="font-bold text-emerald-300">
+                            {isOnline ? formatUptimeLabel(bot.uptimeSeconds) : formatLastActiveLabel(bot.lastActive)}
+                          </span>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
+                          <span className="text-[10px] text-slate-500 block">MESSAGES / COMMANDS</span>
+                          <span className="font-bold text-cyan-300">
+                            {bot.totalMessagesReceived} <span className="text-slate-500">/</span>{' '}
+                            <span className="text-purple-300">{bot.totalCommandsExecuted}</span>
+                          </span>
+                        </div>
+
+                        {bot.singleReplyInfo ? (
+                          <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
+                            <span className="text-[10px] text-slate-500 block">SINGLE AUTO-REPLY</span>
+                            <span className="font-bold text-pink-300">
+                              {bot.singleReplyInfo.uniqueCustomersCount} numbers ·{' '}
+                              {bot.singleReplyInfo.replyMode === 'once'
+                                ? '1x Once'
+                                : `${bot.singleReplyInfo.cooldownMinutes}m`}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                            Bot: <strong className="text-cyan-300">{bot.botName || 'YASHI HALLS'}</strong> · Session: <span className="text-slate-300">{bot.sessionId}</span>
+                        ) : (
+                          <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
+                            <span className="text-[10px] text-slate-500 block">AUTO-REPLIES / AI</span>
+                            <span className="font-bold text-amber-300">
+                              {bot.autoRepliesSentCount || 0} replies · {bot.totalAiQueries || 0} AI
+                            </span>
                           </div>
+                        )}
+
+                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
+                          <span className="text-[10px] text-slate-500 block">OWNER NUMBER</span>
+                          <span className="font-bold text-white truncate block">{bot.ownerNumber || 'Default Admin'}</span>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740] col-span-2">
+                          <span className="text-[10px] text-slate-500 block">SESSION ID</span>
+                          <span className="font-bold text-slate-300 truncate block">{bot.sessionId}</span>
                         </div>
                       </div>
-                    </div>
 
-                    {/* Details Table Grid */}
-                    <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
-                      <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                        <span className="text-[10px] text-slate-500 block">PLAN TIER</span>
-                        <span className="font-bold text-amber-400 uppercase">{bot.plan || 'mini'}</span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                        <span className="text-[10px] text-slate-500 block">OWNER NUMBER</span>
-                        <span className="font-bold text-white">{bot.ownerNumber || 'Default Admin'}</span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                        <span className="text-[10px] text-slate-500 block">MESSAGES PROCESSED</span>
-                        <span className="font-bold text-cyan-300">{bot.totalMessagesReceived || 0} msgs</span>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                        <span className="text-[10px] text-slate-500 block">COMMANDS RUN</span>
-                        <span className="font-bold text-purple-300">{bot.totalCommandsExecuted || 0} cmds</span>
+                      {/* Footer Actions */}
+                      <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                        {waClean && (
+                          <a
+                            href={`https://wa.me/${waClean}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 min-w-[140px] py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold font-mono flex items-center justify-center gap-1.5 transition-all"
+                          >
+                            <span>Open in WhatsApp</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+
+                        {!isOnline && bot.isRegistered && (
+                          <button
+                            type="button"
+                            disabled={reconnectingSessionId === bot.sessionId}
+                            onClick={async () => {
+                              soundFX.playClick();
+                              setReconnectingSessionId(bot.sessionId);
+                              try {
+                                const res = await fetch('/api/admin/paired-bots/reconnect', {
+                                  method: 'POST',
+                                  headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
+                                  body: JSON.stringify({ sessionId: bot.sessionId }),
+                                });
+                                const d = await res.json();
+                                if (d.success) {
+                                  addToast(`Reconnect started for ${formattedPhone}`, 'success');
+                                  setTimeout(() => refreshLivePairedBots(), 1500);
+                                } else {
+                                  addToast(d.message || 'Reconnect failed', 'error');
+                                }
+                              } catch {
+                                addToast('Failed to contact server', 'error');
+                              } finally {
+                                setReconnectingSessionId(null);
+                              }
+                            }}
+                            className="py-2 px-3 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${reconnectingSessionId === bot.sessionId ? 'animate-spin' : ''}`} />
+                            <span>{reconnectingSessionId === bot.sessionId ? 'Connecting...' : 'Reconnect'}</span>
+                          </button>
+                        )}
+
+                        {confirmUnlinkSessionId === bot.sessionId ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={unlinkingSessionId === bot.sessionId}
+                              onClick={async () => {
+                                soundFX.playClick();
+                                setUnlinkingSessionId(bot.sessionId);
+                                try {
+                                  const res = await fetch('/api/admin/paired-bots/unlink', {
+                                    method: 'POST',
+                                    headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
+                                    body: JSON.stringify({ sessionId: bot.sessionId }),
+                                  });
+                                  const d = await res.json();
+                                  if (d.success) {
+                                    addToast(`Unlinked bot session: ${bot.sessionId}`, 'success');
+                                    setConfirmUnlinkSessionId(null);
+                                    fetchAdminData();
+                                  } else {
+                                    addToast(d.message || 'Failed to unlink session', 'error');
+                                  }
+                                } catch {
+                                  addToast('Failed to contact server', 'error');
+                                } finally {
+                                  setUnlinkingSessionId(null);
+                                }
+                              }}
+                              className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {unlinkingSessionId === bot.sessionId ? 'Unlinking...' : 'Confirm Unlink'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmUnlinkSessionId(null)}
+                              className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFX.playClick();
+                              setConfirmUnlinkSessionId(bot.sessionId);
+                            }}
+                            className="py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-mono font-bold flex items-center gap-1 cursor-pointer"
+                            title="Unlink WhatsApp Session"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Unlink Bot</span>
+                          </button>
+                        )}
                       </div>
                     </div>
-
-                    {/* Footer Actions */}
-                    <div className="pt-1 flex items-center justify-between gap-2">
-                      {waClean && (
-                        <a
-                          href={`https://wa.me/${waClean}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex-1 py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold font-mono flex items-center justify-center gap-1.5 transition-all"
-                        >
-                          <span>Open in WhatsApp</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-
-                      <button
-                        onClick={async () => {
-                          soundFX.playClick();
-                          try {
-                            const res = await fetch(`/api/bot/logout?sessionId=${bot.sessionId}`, {
-                              method: 'POST',
-                              headers: withAuthHeaders(),
-                            });
-                            const d = await res.json();
-                            if (d.success) {
-                              addToast(`Unlinked bot session: ${bot.sessionId}`, 'success');
-                              fetchAdminData();
-                            } else {
-                              addToast(d.message || 'Failed to logout session', 'error');
-                            }
-                          } catch {
-                            addToast('Failed to contact server', 'error');
-                          }
-                        }}
-                        className="py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-mono font-bold flex items-center gap-1"
-                        title="Unlink WhatsApp Session"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Unlink Bot</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+                  );
+                })
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* TAB 2: CUSTOMERS */}
       {activeTab === 'customers' && (

@@ -15,6 +15,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { APP_CONFIG } from '../data/initialData';
 import { soundFX } from '../utils/sound';
+import { getPlanTheme } from '../utils/planTheme';
 
 export const Header: React.FC = () => {
   const { 
@@ -38,6 +39,7 @@ export const Header: React.FC = () => {
   const notifRef = useRef<HTMLDivElement>(null);
 
   const unreadCount = notifications.filter(n => !n.read).length;
+  const pt = getPlanTheme(user.plan);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -58,9 +60,9 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-[#040814]/90 backdrop-blur-2xl border-b border-[#0f1d32] px-3 sm:px-5 py-2.5 transition-colors duration-200">
+    <header className={`sticky top-0 z-40 w-full ${pt.headerBg} backdrop-blur-2xl border-b ${pt.headerBorder} px-3 sm:px-5 py-2.5 transition-colors duration-300`}>
       {/* Top Cyber Laser Glow Line */}
-      <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-purple-500/30 via-cyan-400 to-blue-500/30 shadow-[0_0_12px_rgba(0,240,255,0.8)] opacity-90" />
+      <div className={`absolute top-0 left-0 right-0 h-[2px] ${pt.headerLaserLine} opacity-90 transition-all duration-300`} />
 
       <div className="max-w-5xl mx-auto flex items-center justify-between gap-3 relative">
         {/* Left: Hamburger & Brand */}
@@ -88,7 +90,7 @@ export const Header: React.FC = () => {
             }}
             className="flex items-center gap-2.5 cursor-pointer select-none group"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden border border-cyan-400/60 shadow-[0_0_15px_rgba(0,240,255,0.4)] bg-[#071120] shrink-0 group-hover:border-cyan-300 transition-all p-0.5 relative">
+            <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden border ${pt.logoBorder} bg-[#071120] shrink-0 transition-all p-0.5 relative`}>
               <img
                 src={APP_CONFIG.logoUrl}
                 alt="YASHI HALLS Logo"
@@ -98,11 +100,11 @@ export const Header: React.FC = () => {
                   (e.target as HTMLElement).style.display = 'none';
                 }}
               />
-              <div className="absolute inset-0 rounded-full border border-purple-500/30 pointer-events-none" />
+              <div className="absolute inset-0 rounded-full border border-white/10 pointer-events-none" />
             </div>
             <div className="flex items-center font-black text-base sm:text-lg tracking-tight">
               <span className="text-white">YASHI</span>
-              <span className="text-cyan-400 ml-1.5 group-hover:text-cyan-300 drop-shadow-[0_0_10px_rgba(0,240,255,0.5)] transition-colors">
+              <span className={`${pt.brandAccentText} ml-1.5 transition-colors`}>
                 HALLS
               </span>
             </div>
@@ -117,9 +119,9 @@ export const Header: React.FC = () => {
               soundFX.playClick();
               setActiveTab('subscription');
             }}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cyan-500/35 bg-[#081222] hover:border-cyan-400 text-xs font-semibold text-cyan-300 whitespace-nowrap shrink-0 cursor-pointer"
+            className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border ${pt.subChipCls} text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors`}
           >
-            <CreditCard className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <CreditCard className={`w-3.5 h-3.5 ${pt.subChipIconText} shrink-0`} />
             <span>
               {isAdmin
                 ? `${user.plan.toUpperCase()} · ADMIN`
@@ -269,8 +271,8 @@ export const Header: React.FC = () => {
                     <div className="font-bold text-sm text-white truncate">
                       {user.username}
                     </div>
-                    <div className="text-xs text-cyan-400 font-mono uppercase tracking-wider mt-0.5 flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(0,240,255,0.8)]" />
+                    <div className={`text-xs ${pt.accentText} font-mono uppercase tracking-wider mt-0.5 flex items-center gap-1.5`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${pt.bottomNavActiveBar}`} />
                       <span>{user.plan} plan</span>
                     </div>
                   </div>

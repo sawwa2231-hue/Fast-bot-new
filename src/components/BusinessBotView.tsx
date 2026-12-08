@@ -127,11 +127,16 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
 
   const [sectionTab, setSectionTab] = useState<'store' | 'connect' | 'pay' | 'auto-orders'>(() => {
     if (initialSection) {
-      return initialSection === 'auto-orders' && !isAdmin ? 'store' : initialSection;
+      return initialSection === 'auto-orders' && !isMasterGloryAdmin ? 'store' : initialSection;
     }
     try {
       const init = sessionStorage.getItem('yashi_biz_initial_tab');
-      if (init === 'pay' || (init === 'auto-orders' && isAdmin)) {
+      if (
+        init === 'store' ||
+        init === 'connect' ||
+        init === 'pay' ||
+        (init === 'auto-orders' && isMasterGloryAdmin)
+      ) {
         sessionStorage.removeItem('yashi_biz_initial_tab');
         return init;
       }
@@ -141,19 +146,19 @@ export const BusinessBotView: React.FC<BusinessBotViewProps> = ({
 
   useEffect(() => {
     if (initialSection) {
-      if (initialSection === 'auto-orders' && !isAdmin) {
+      if (initialSection === 'auto-orders' && !isMasterGloryAdmin) {
         setSectionTab('store');
       } else {
         setSectionTab(initialSection);
       }
     }
-  }, [initialSection, isAdmin]);
+  }, [initialSection, isMasterGloryAdmin]);
 
   useEffect(() => {
-    if (!isAdmin && sectionTab === 'auto-orders') {
+    if (!isMasterGloryAdmin && sectionTab === 'auto-orders') {
       setSectionTab('store');
     }
-  }, [isAdmin, sectionTab]);
+  }, [isMasterGloryAdmin, sectionTab]);
   const [autoOrderInitialSubTab, setAutoOrderInitialSubTab] = useState<'orders' | 'guild'>('orders');
   const [botState, setBotState] = useState<ServerBotState | null>(null);
   const [logs, setLogs] = useState<ServerBotLog[]>([]);

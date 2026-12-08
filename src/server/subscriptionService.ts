@@ -1303,6 +1303,49 @@ class SubscriptionService {
     this.saveDb();
     return this.formatSubscriptionSummary(rec);
   }
+
+  public getSubscriptionSummaryForTenant(tenantId: string): {
+    customer: any | null;
+    subscription: ReturnType<SubscriptionService['formatSubscriptionSummary']> | null;
+  } {
+    const raw = String(tenantId || '').trim();
+    const baseId = raw.replace(/__(business|autoreply)$/, '');
+    if (!baseId || baseId === 'guest' || baseId === 'default') {
+      return { customer: null, subscription: null };
+    }
+
+    let customer: any = null;
+    try {
+      customer = adminStore.getCustomer(baseId) || null;
+      if (!customer && baseId.startsWith('user_')) {
+        const allCustomers = (adminStore.getCustomers() || []) as any[];
+        customer =
+          allCustomers.find((c) => {
+            const cleanEmail = normalizeEmail(c?.email);
+            if (!cleanEmail) return false;
+            return `user_${cleanEmail.replace(/[^a-zA-Z0-9_-]/g, '_')}` === baseId;
+          }) || null;
+      }
+    } catch {}
+
+    const rec = this.findRecord(
+      customer?.id || baseId,
+      customer?.email || undefined
+    );
+
+    if (!rec) {
+      return { customer, subscription: null };
+    }
+
+    if (this.evaluateSingleRecord(rec)) {
+      this.saveDb();
+    }
+
+    return {
+      customer,
+      subscription: this.formatSubscriptionSummary(rec),
+    };
+  }
 }
 
 export const subscriptionService = new SubscriptionService();
