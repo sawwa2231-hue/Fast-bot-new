@@ -22,7 +22,8 @@ try {
   }
 } catch (e) {}
 
-import { botEngine, getBotEngine, getAllBotEngines, autoBootAllRegisteredBots } from './botEngine';
+import { botEngine, getBotEngine, getAllBotEngines, autoBootAllRegisteredBots, registerChannelPostObserver } from './botEngine';
+import { channelBoostService } from './channelBoostService';
 import {
   getSingleReplyPublicConfig,
   updateSingleReplyConfig,
@@ -107,6 +108,7 @@ import {
   issueSessionToken,
   requireAuthenticatedUser,
   requireAuthorizedAdmin,
+  resolveAuthPrincipal,
   verifyFirebaseIdToken,
 } from './authService';
 import { subscriptionService, type SubscriptionPlanId } from './subscriptionService';
@@ -118,6 +120,10 @@ const rootDir = process.cwd();
 async function startServer() {
   const app = express();
   const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;
+
+  registerChannelPostObserver((newsletterJid, serverId) => {
+    channelBoostService.handleIncomingChannelPost(newsletterJid, serverId);
+  });
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -305,11 +311,12 @@ async function startServer() {
   });
 
   // --- SUBSCRIPTION & MANUAL BANK TRANSFER PAYMENT WORKFLOW ---
-  app.get('/api/subscriptions/config', (_req: Request, res: Response) => {
+  app.get('/api/subscriptions/config', async (req: Request, res: Response) => {
     try {
+      const principal = await resolveAuthPrincipal(req);
       res.json({
         success: true,
-        data: subscriptionService.getPublicBillingConfig(),
+        data: subscriptionService.getPublicBillingConfig(Boolean(principal)),
       });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to load billing config' });
@@ -455,6 +462,69 @@ async function startServer() {
       res.json({ success: true, data: updated, message: `Downgraded ${updated.email} to MINI.` });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to downgrade user' });
+    }
+  });
+
+  app.post('/api/subscriptions/admin/manage', requireAuthorizedAdmin, (req: Request, res: Response) => {
+    try {
+      const adminEmail = String((req as any).adminEmail || '');
+      const { userIdOrEmail, action, plan, days } = req.body || {};
+      const cleanTarget = String(userIdOrEmail || '').trim();
+      const cleanAction = String(action || '').trim().toUpperCase();
+      if (!cleanTarget) {
+        return res.status(400).json({ success: false, message: 'userIdOrEmail is required.' });
+      }
+      if (cleanAction !== 'ACTIVATE' && cleanAction !== 'EXTEND' && cleanAction !== 'DOWNGRADE') {
+        return res.status(400).json({ success: false, message: 'action must be ACTIVATE, EXTEND, or DOWNGRADE.' });
+      }
+      const updated = subscriptionService.adminManageSubscription(
+        {
+          userIdOrEmail: cleanTarget,
+          action: cleanAction as 'ACTIVATE' | 'EXTEND' | 'DOWNGRADE',
+          plan: plan === 'business' ? 'business' : plan === 'pro' ? 'pro' : undefined,
+          days: typeof days === 'number' || typeof days === 'string' ? Number(days) : undefined,
+        },
+        adminEmail
+      );
+      if (!updated) {
+        return res.status(404).json({ success: false, message: 'Subscription record or user not found.' });
+      }
+      res.json({
+        success: true,
+        data: updated,
+        message: `Subscription updated for ${updated.email} (${updated.plan.toUpperCase()} · ${updated.status}).`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to update subscription' });
+    }
+  });
+
+  app.get('/api/subscriptions/admin/packages', requireAuthorizedAdmin, (_req: Request, res: Response) => {
+    try {
+      res.json({ success: true, data: subscriptionService.getPackagesCatalog() });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to load packages' });
+    }
+  });
+
+  app.post('/api/subscriptions/admin/packages', requireAuthorizedAdmin, (req: Request, res: Response) => {
+    try {
+      const adminEmail = String((req as any).adminEmail || '');
+      const result = subscriptionService.upsertPackage(req.body || {}, adminEmail);
+      return res.status(result.success ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || 'Failed to save package' });
+    }
+  });
+
+  app.post('/api/subscriptions/admin/packages/:id/toggle', requireAuthorizedAdmin, (req: Request, res: Response) => {
+    try {
+      const adminEmail = String((req as any).adminEmail || '');
+      const enabled = Boolean(req.body?.enabled);
+      const result = subscriptionService.togglePackageEnabled(req.params.id, enabled, adminEmail);
+      return res.status(result.success ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err?.message || 'Failed to toggle package' });
     }
   });
 
@@ -732,6 +802,75 @@ async function startServer() {
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to logout session' });
+    }
+  });
+
+  const getAllowedVaultSessionIds = (principal: AuthenticatedPrincipal): string[] => {
+    const emailKey = `user_${principal.email.toLowerCase().replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const ids = [
+      principal.uid,
+      `${principal.uid}__business`,
+      `${principal.uid}__autoreply`,
+      emailKey,
+      `${emailKey}__business`,
+      `${emailKey}__autoreply`,
+    ];
+    if (principal.isAdmin) {
+      ids.push('primary', 'guest', 'default', 'primary__business', 'primary__autoreply');
+    }
+    return ids;
+  };
+
+  // Export authenticated user's own paired WhatsApp sessions for Cloud/Browser Vault persistence
+  app.get('/api/bot/cloud-vault', requireAuthenticatedUser, (req: Request, res: Response) => {
+    try {
+      const principal = (req as any).authPrincipal as AuthenticatedPrincipal;
+      const allowedIds = getAllowedVaultSessionIds(principal);
+      const sessions = adminStore.exportSessionVaultPayloads(allowedIds);
+      res.json({
+        success: true,
+        exportedAt: new Date().toISOString(),
+        sessions,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to export user session vault' });
+    }
+  });
+
+  // Restore authenticated user's own WhatsApp sessions after GitHub push / container rebuild
+  app.post('/api/bot/cloud-vault/restore', requireAuthenticatedUser, async (req: Request, res: Response) => {
+    try {
+      const principal = (req as any).authPrincipal as AuthenticatedPrincipal;
+      const allowedSet = new Set(getAllowedVaultSessionIds(principal));
+      const rawItems = Array.isArray(req.body?.sessions) ? req.body.sessions : [];
+      const overwriteExisting = Boolean(req.body?.overwriteExisting);
+
+      const permittedItems = rawItems.filter((item: any) => {
+        const cleanId = String(item?.sessionId || '').trim();
+        return cleanId && (principal.isAdmin || allowedSet.has(cleanId));
+      });
+
+      const restoredIds = adminStore.restoreSessionVaultPayloads(permittedItems, overwriteExisting);
+      for (const sId of restoredIds) {
+        try {
+          const eng = getBotEngine(sId);
+          eng.syncWithAuthoritativeTier();
+          if (sId.endsWith('__business') && !eng.isBusinessUnlocked()) {
+            continue;
+          }
+          if (eng.hasExistingSession() && !eng.state.isOnline) {
+            eng.start().catch(() => {});
+          }
+        } catch {}
+      }
+
+      res.json({
+        success: true,
+        restoredCount: restoredIds.length,
+        restoredIds,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to restore user session vault' });
     }
   });
 
@@ -2777,15 +2916,24 @@ async function startServer() {
       const stats = adminStore.getOverviewStats();
       const botState = botEngine.getState();
       const { summary } = collectPairedBotsSnapshot();
+      const subOverview = subscriptionService.getAdminOverview();
+      const disconnectedBots = Math.max(0, summary.totalCount - summary.onlineCount);
       res.json({
         success: true,
         data: {
           ...stats,
           activeBots: summary.onlineCount,
-          offlineBots: Math.max(0, summary.totalCount - summary.onlineCount),
+          offlineBots: disconnectedBots,
           connectedBotsOnline: summary.onlineCount,
+          disconnectedBots,
           totalPairedBots: summary.totalCount,
+          pairedWhatsAppAccounts: summary.registeredCount,
           registeredBotsCount: summary.registeredCount,
+          totalApprovedRevenueLkr: subOverview.revenue.totalRevenueLkr,
+          pendingSubscriptionPayments: subOverview.revenue.pendingCount,
+          activeProSubscriptions: subOverview.revenue.proActiveCount,
+          activeBusinessSubscriptions: subOverview.revenue.businessActiveCount,
+          expiredSubscriptions: subOverview.revenue.expiredCount,
           botConnectionStatus: botState.connectionStatus,
           isBotOnline: botState.isOnline,
           pairedNumber: botState.pairedNumber,
@@ -2794,6 +2942,39 @@ async function startServer() {
       });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to get stats' });
+    }
+  });
+
+  // Admin Notifications Feed
+  app.get('/api/admin/notifications', verifyAdmin, (_req: Request, res: Response) => {
+    try {
+      const { pairedList } = collectPairedBotsSnapshot();
+      const disconnectedBots = pairedList
+        .filter((b) => !b.isOnline && b.isRegistered)
+        .map((b) => ({
+          id: b.sessionId,
+          botName: b.botName,
+          ownerEmail: b.customerEmail,
+          lastActive: b.lastActive,
+        }));
+      const items = subscriptionService.getAdminNotifications({ disconnectedBots });
+      res.json({
+        success: true,
+        unreadCount: items.filter((n) => !n.read).length,
+        data: items,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to load admin notifications' });
+    }
+  });
+
+  app.post('/api/admin/notifications/read', verifyAdmin, (req: Request, res: Response) => {
+    try {
+      const ids = req.body?.ids === 'ALL' ? 'ALL' : Array.isArray(req.body?.ids) ? req.body.ids : [];
+      const result = subscriptionService.markAdminNotificationsRead(ids);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to update notifications' });
     }
   });
 
@@ -2879,6 +3060,61 @@ async function startServer() {
     }
   });
 
+  // Master Admin Global Bot Fleet Vault Export (for GitHub push / redeploy persistence)
+  app.get('/api/admin/sessions/vault', verifyAdmin, (_req: Request, res: Response) => {
+    try {
+      const sessions = adminStore.exportSessionVaultPayloads();
+      const autoRules = channelBoostService.exportAutoRules();
+      res.json({
+        success: true,
+        exportedAt: new Date().toISOString(),
+        sessionCount: sessions.length,
+        autoRulesCount: autoRules.length,
+        sessions,
+        autoRules,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to export admin session vault' });
+    }
+  });
+
+  // Master Admin Global Bot Fleet Vault Restore & Auto-Boot
+  app.post('/api/admin/sessions/restore-vault', verifyAdmin, async (req: Request, res: Response) => {
+    try {
+      const adminEmail = (req as any).adminEmail || 'admin';
+      const sessions = Array.isArray(req.body?.sessions) ? req.body.sessions : [];
+      const autoRules = Array.isArray(req.body?.autoRules) ? req.body.autoRules : [];
+      const overwriteExisting = Boolean(req.body?.overwriteExisting);
+
+      const restoredIds = adminStore.restoreSessionVaultPayloads(sessions, overwriteExisting);
+      const importedRulesCount = channelBoostService.importAutoRules(autoRules);
+
+      if (restoredIds.length > 0 || importedRulesCount > 0) {
+        adminStore.addAuditLog(
+          adminEmail,
+          'ADMIN_VAULT_RESTORE',
+          `Restored ${restoredIds.length} WhatsApp bot sessions and ${importedRulesCount} Channel Boost auto-rules from Vault.`,
+          restoredIds.join(',').slice(0, 60)
+        );
+      }
+
+      if (restoredIds.length > 0) {
+        autoBootAllRegisteredBots().catch(() => {});
+      }
+
+      const { summary } = collectPairedBotsSnapshot();
+      res.json({
+        success: true,
+        restoredCount: restoredIds.length,
+        restoredIds,
+        importedRulesCount,
+        totalOnlineNow: summary.onlineCount,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to restore admin session vault' });
+    }
+  });
+
   // Sync/register authenticated customer (non-admins cannot self-elevate plan or coins)
   app.post('/api/admin/customers/sync', requireAuthenticatedUser, (req: Request, res: Response) => {
     try {
@@ -2901,6 +3137,154 @@ async function startServer() {
       return res.json({ success: true, data: record });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Failed to sync' });
+    }
+  });
+
+  // --- ADMIN CHANNEL AUTO-REACT & AUTO-FOLLOW HUB ---
+  app.get('/api/admin/channel-boost/state', verifyAdmin, (_req: Request, res: Response) => {
+    try {
+      res.json({ success: true, data: channelBoostService.getDashboardState() });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to load channel boost state' });
+    }
+  });
+
+  app.post('/api/admin/channel-boost/resolve', verifyAdmin, async (req: Request, res: Response) => {
+    try {
+      const link = String(req.body?.link || '').trim();
+      const fetchLatestPost = req.body?.fetchLatestPost !== false;
+      const result = await channelBoostService.resolveChannelInfo(link, fetchLatestPost);
+      if (!result.success) {
+        return res.status(400).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to resolve channel link' });
+    }
+  });
+
+  app.post('/api/admin/channel-boost/jobs/start', verifyAdmin, async (req: Request, res: Response) => {
+    try {
+      const adminEmail = (req as any).adminEmail || 'admin';
+      const {
+        link,
+        actionMode,
+        emojis,
+        reactMode,
+        botPoolMode,
+        selectedSessionIds,
+        maxBots,
+        delayMs,
+      } = req.body || {};
+
+      const result = await channelBoostService.startInstantBoostJob({
+        link: String(link || ''),
+        actionMode: actionMode === 'follow' || actionMode === 'both' ? actionMode : 'react',
+        emojis: Array.isArray(emojis) ? emojis : [],
+        reactMode: reactMode === 'rotate' || reactMode === 'random' ? reactMode : 'all',
+        botPoolMode:
+          botPoolMode === 'ADMIN_ONLY' || botPoolMode === 'SELECTED' ? botPoolMode : 'ALL_ONLINE',
+        selectedSessionIds: Array.isArray(selectedSessionIds) ? selectedSessionIds : [],
+        maxBots: typeof maxBots === 'number' ? maxBots : Number(maxBots) || undefined,
+        delayMs: typeof delayMs === 'number' ? delayMs : Number(delayMs) || 2500,
+        adminEmail,
+      });
+
+      if (!result.success) {
+        return res.status(400).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to start boost job' });
+    }
+  });
+
+  app.post('/api/admin/channel-boost/jobs/:id/stop', verifyAdmin, (req: Request, res: Response) => {
+    try {
+      const adminEmail = (req as any).adminEmail || 'admin';
+      const result = channelBoostService.stopJob(String(req.params.id || ''), adminEmail);
+      if (!result.success) {
+        return res.status(400).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to stop boost job' });
+    }
+  });
+
+  app.post('/api/admin/channel-boost/auto-rules', verifyAdmin, async (req: Request, res: Response) => {
+    try {
+      const adminEmail = (req as any).adminEmail || 'admin';
+      const {
+        channelUrl,
+        frequency,
+        emojis,
+        reactMode,
+        botPoolMode,
+        selectedSessionIds,
+        maxBots,
+        delayMs,
+        autoFollowOnPost,
+      } = req.body || {};
+
+      const result = await channelBoostService.createAutoRule({
+        channelUrl: String(channelUrl || ''),
+        frequency: frequency === 'one_daily' ? 'one_daily' : 'every_post',
+        emojis: Array.isArray(emojis) ? emojis : [],
+        reactMode: reactMode === 'rotate' || reactMode === 'random' ? reactMode : 'all',
+        botPoolMode:
+          botPoolMode === 'ADMIN_ONLY' || botPoolMode === 'SELECTED' ? botPoolMode : 'ALL_ONLINE',
+        selectedSessionIds: Array.isArray(selectedSessionIds) ? selectedSessionIds : [],
+        maxBots: typeof maxBots === 'number' ? maxBots : Number(maxBots) || undefined,
+        delayMs: typeof delayMs === 'number' ? delayMs : Number(delayMs) || 2500,
+        autoFollowOnPost: autoFollowOnPost !== false,
+        adminEmail,
+      });
+
+      if (!result.success) {
+        return res.status(400).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to create auto-react rule' });
+    }
+  });
+
+  app.post('/api/admin/channel-boost/auto-rules/:id/toggle', verifyAdmin, (req: Request, res: Response) => {
+    try {
+      const adminEmail = (req as any).adminEmail || 'admin';
+      const result = channelBoostService.toggleAutoRule(String(req.params.id || ''), adminEmail);
+      if (!result.success) {
+        return res.status(404).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to toggle rule' });
+    }
+  });
+
+  app.delete('/api/admin/channel-boost/auto-rules/:id', verifyAdmin, (req: Request, res: Response) => {
+    try {
+      const adminEmail = (req as any).adminEmail || 'admin';
+      const result = channelBoostService.deleteAutoRule(String(req.params.id || ''), adminEmail);
+      if (!result.success) {
+        return res.status(404).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to delete rule' });
+    }
+  });
+
+  app.delete('/api/admin/channel-boost/history/:id', verifyAdmin, (req: Request, res: Response) => {
+    try {
+      const result = channelBoostService.deleteHistoryJob(String(req.params.id || ''));
+      if (!result.success) {
+        return res.status(404).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to remove history item' });
     }
   });
 

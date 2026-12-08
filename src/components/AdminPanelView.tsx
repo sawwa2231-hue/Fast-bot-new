@@ -1,73 +1,83 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  ShieldCheck, 
-  Users, 
-  Coins, 
-  ShoppingBag, 
-  Settings as SettingsIcon, 
-  FileText, 
-  Activity, 
-  Search, 
-  Check, 
-  X, 
-  UserX, 
-  UserCheck, 
-  Trash2, 
-  RefreshCw, 
-  ExternalLink, 
-  AlertTriangle,
-  ArrowUpRight,
-  ArrowDownLeft,
-  MessageSquare,
-  Lock,
-  Sparkles,
+import {
+  Activity,
+  BarChart3,
+  Bell,
   Bot,
-  Zap,
-  Tag,
   Building2,
-  Crown,
-  Mic,
-  Palette,
+  Coins,
   Cpu,
   CreditCard,
-  Eye,
+  Crown,
+  FileText,
   Landmark,
-  Clock,
-  Wifi,
-  WifiOff,
-  Phone,
-  Mail,
-  Calendar
+  Lock,
+  Megaphone,
+  Menu,
+  Mic,
+  Palette,
+  RefreshCw,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  Tag,
+  Users,
+  X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { soundFX } from '../utils/sound';
 import { withAuthHeaders } from '../utils/authHeaders';
-import { 
-  AdminCustomer, 
-  PurchaseRequest, 
-  AdminAuditLog, 
+import {
+  AdminAuditLog,
+  AdminCustomer,
   AdminOverviewStats,
   AdminSubscriptionOverview,
+  AdminSystemNotification,
   ManualPaymentRequestItem,
   PairedBotAccount,
-  PairedBotsSummary
+  PairedBotsSummary,
+  PurchaseRequest,
 } from '../types';
 import { VoiceAutoRepliesAdmin } from './VoiceAutoRepliesAdmin';
 import { AdminSiteDesignStudio } from './AdminSiteDesignStudio';
 import { AdminBotStudio } from './AdminBotStudio';
-import { auth, db, collection, getDocs, updateDoc, doc, getDoc, OperationType, handleFirestoreError } from '../firebase';
+import { AdminOverviewView } from './admin/AdminOverviewView';
+import { AdminBotsView } from './admin/AdminBotsView';
+import { AdminUsersView } from './admin/AdminUsersView';
+import { AdminPaymentsView } from './admin/AdminPaymentsView';
+import { AdminSubscriptionsView } from './admin/AdminSubscriptionsView';
+import { AdminPackagesView } from './admin/AdminPackagesView';
+import { AdminBankView } from './admin/AdminBankView';
+import { AdminRevenueAnalyticsView } from './admin/AdminRevenueAnalyticsView';
+import { AdminNotificationsView } from './admin/AdminNotificationsView';
+import { AdminChannelBoostView } from './admin/AdminChannelBoostView';
+import {
+  auth,
+  collection,
+  db,
+  doc,
+  getDoc,
+  getDocs,
+  handleFirestoreError,
+  OperationType,
+  updateDoc,
+} from '../firebase';
 
-type AdminTab =
+type MasterAdminTab =
   | 'overview'
-  | 'subscriptions'
-  | 'paired-bots'
+  | 'bots'
+  | 'channel-boost'
+  | 'users'
+  | 'payments'
+  | 'pro-subs'
+  | 'business-subs'
+  | 'packages'
+  | 'bank'
+  | 'analytics'
+  | 'notifications'
   | 'bot-studio'
   | 'voice'
-  | 'customers'
-  | 'purchases'
   | 'wallet'
-  | 'plans'
   | 'site-design'
   | 'settings'
   | 'audit';
@@ -75,35 +85,24 @@ type AdminTab =
 export const AdminPanelView: React.FC = () => {
   const { user, isAdmin, addToast, refreshSubscription } = useApp();
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('subscriptions');
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<MasterAdminTab>('overview');
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  // Core Admin Data State
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
   const [customers, setCustomers] = useState<AdminCustomer[]>([]);
   const [pairedBots, setPairedBots] = useState<PairedBotAccount[]>([]);
   const [pairedBotsSummary, setPairedBotsSummary] = useState<PairedBotsSummary | null>(null);
-  const [pairedBotStatusFilter, setPairedBotStatusFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE'>('ALL');
-  const [pairedBotTypeFilter, setPairedBotTypeFilter] = useState<'ALL' | 'mini' | 'pro' | 'business' | 'autoreply'>('ALL');
-  const [confirmUnlinkSessionId, setConfirmUnlinkSessionId] = useState<string | null>(null);
-  const [unlinkingSessionId, setUnlinkingSessionId] = useState<string | null>(null);
-  const [reconnectingSessionId, setReconnectingSessionId] = useState<string | null>(null);
   const [lastPairedSyncAt, setLastPairedSyncAt] = useState<string | null>(null);
   const [purchases, setPurchases] = useState<PurchaseRequest[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
-  const [systemSettings, setSystemSettings] = useState<any>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-
-  // Subscriptions & Manual Bank Transfer Admin State
   const [subOverview, setSubOverview] = useState<AdminSubscriptionOverview | null>(null);
-  const [subSection, setSubSection] = useState<'requests' | 'directory' | 'config'>('requests');
-  const [subReqFilter, setSubReqFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('PENDING');
-  const [subDirFilter, setSubDirFilter] = useState<'ALL' | 'ACTIVE' | 'EXPIRED'>('ALL');
-  const [subSearch, setSubSearch] = useState('');
+  const [adminNotifications, setAdminNotifications] = useState<AdminSystemNotification[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  // Payment Review & Fulfillment State
   const [reviewingSubId, setReviewingSubId] = useState<string | null>(null);
-  const [rejectingReqId, setRejectingReqId] = useState<string | null>(null);
-  const [rejectReasonInput, setRejectReasonInput] = useState('');
-  const [downgradingId, setDowngradingId] = useState<string | null>(null);
+  const [fulfillingId, setFulfillingId] = useState<string | null>(null);
 
   // Authenticated Receipt Viewer Modal
   const [viewingSubReq, setViewingSubReq] = useState<ManualPaymentRequestItem | null>(null);
@@ -111,7 +110,7 @@ export const AdminPanelView: React.FC = () => {
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptLoadError, setReceiptLoadError] = useState<string | null>(null);
 
-  // Bank Details & Monthly LKR Pricing Form
+  // Bank Details Form State
   const [bankName, setBankName] = useState('NSB (National Savings Bank)');
   const [accountName, setAccountName] = useState('A.M.Y.N Alahakoon');
   const [accountNumber, setAccountNumber] = useState('100156103618');
@@ -120,7 +119,13 @@ export const AdminPanelView: React.FC = () => {
   const [bankInstructions, setBankInstructions] = useState('');
   const [proPriceLkr, setProPriceLkr] = useState<number>(500);
   const [businessPriceLkr, setBusinessPriceLkr] = useState<number>(1000);
-  const [savingSubConfig, setSavingSubConfig] = useState(false);
+  const [savingBankConfig, setSavingBankConfig] = useState(false);
+
+  // Settings & Coin Pricing State
+  const [storeName, setStoreName] = useState('YASHI HALLS Cloud Platform');
+  const [adminWhatsapp, setAdminWhatsapp] = useState('0740712934');
+  const [proCoinPrice, setProCoinPrice] = useState(10);
+  const [businessCoinPrice, setBusinessCoinPrice] = useState(30);
 
   // Manual Coin Add / Deduct Modal State
   const [coinModalOpen, setCoinModalOpen] = useState(false);
@@ -129,16 +134,6 @@ export const AdminPanelView: React.FC = () => {
   const [coinAmount, setCoinAmount] = useState<number>(50);
   const [coinReason, setCoinReason] = useState<string>('Manual Topup / Bonus');
   const [isCoinSubmitting, setIsCoinSubmitting] = useState(false);
-
-  // Customer Note Modal State
-  const [noteModalOpen, setNoteModalOpen] = useState(false);
-  const [customerNoteText, setCustomerNoteText] = useState('');
-
-  // Settings form state
-  const [storeName, setStoreName] = useState('YASHI HALLS Cloud Platform');
-  const [adminWhatsapp, setAdminWhatsapp] = useState('0740712934');
-  const [proCoinPrice, setProCoinPrice] = useState(10);
-  const [businessCoinPrice, setBusinessCoinPrice] = useState(30);
 
   useEffect(() => {
     return () => {
@@ -156,7 +151,16 @@ export const AdminPanelView: React.FC = () => {
         'Content-Type': 'application/json',
       });
 
-      const [resOverview, resCust, resPurch, resLogs, resSettings, resPaired, resSubOverview] = await Promise.all([
+      const [
+        resOverview,
+        resCust,
+        resPurch,
+        resLogs,
+        resSettings,
+        resPaired,
+        resSubOverview,
+        resNotifs,
+      ] = await Promise.all([
         fetch('/api/admin/overview', { headers }),
         fetch('/api/admin/customers', { headers }),
         fetch('/api/admin/purchase-requests', { headers }),
@@ -164,13 +168,14 @@ export const AdminPanelView: React.FC = () => {
         fetch('/api/admin/settings', { headers }),
         fetch('/api/admin/paired-bots', { headers }),
         fetch('/api/subscriptions/admin/overview', { headers }),
+        fetch('/api/admin/notifications', { headers }),
       ]);
 
       if (resOverview.ok) {
         const d = await resOverview.json();
         if (d.success) setStats(d.data);
       }
-      if (resPaired && resPaired.ok) {
+      if (resPaired.ok) {
         const d = await resPaired.json();
         if (d.success && Array.isArray(d.data)) {
           setPairedBots(d.data);
@@ -178,7 +183,7 @@ export const AdminPanelView: React.FC = () => {
           setLastPairedSyncAt(new Date().toLocaleTimeString());
         }
       }
-      if (resSubOverview && resSubOverview.ok) {
+      if (resSubOverview.ok) {
         const d = await resSubOverview.json();
         if (d.success && d.data) {
           setSubOverview(d.data);
@@ -197,7 +202,13 @@ export const AdminPanelView: React.FC = () => {
           }
         }
       }
-      
+      if (resNotifs.ok) {
+        const d = await resNotifs.json();
+        if (d.success && Array.isArray(d.data)) {
+          setAdminNotifications(d.data);
+        }
+      }
+
       let loadedCustomers: AdminCustomer[] = [];
       if (resCust.ok) {
         const d = await resCust.json();
@@ -206,7 +217,6 @@ export const AdminPanelView: React.FC = () => {
         }
       }
 
-      // Fetch Live Customer Data from Firestore only when verified Firebase session is present
       if (auth.currentUser?.emailVerified) {
         try {
           const usersSnap = await getDocs(collection(db, 'users'));
@@ -221,14 +231,19 @@ export const AdminPanelView: React.FC = () => {
             const email = (d.email || '').trim().toLowerCase();
             const uid = docSnap.id;
             const existing = customerById.get(uid) || (email ? customerById.get(email) : undefined);
-            const resolvedName = d.username || d.displayName || d.name || (existing?.username && existing.username !== 'Customer' ? existing.username : '') || (email ? email.split('@')[0] : 'Customer');
+            const resolvedName =
+              d.username ||
+              d.displayName ||
+              d.name ||
+              (existing?.username && existing.username !== 'Customer' ? existing.username : '') ||
+              (email ? email.split('@')[0] : 'Customer');
 
             const liveCust: AdminCustomer = {
               id: uid,
               email: d.email || (existing?.email ?? 'Unknown'),
               username: resolvedName,
               plan: existing?.plan || d.plan || 'mini',
-              coins: typeof d.coins === 'number' ? d.coins : (existing?.coins ?? 5),
+              coins: typeof d.coins === 'number' ? d.coins : existing?.coins ?? 5,
               isSuspended: Boolean(d.isSuspended ?? existing?.isSuspended),
               botStatus: existing?.botStatus || (d.botStatus ?? 'none'),
               createdAt: d.createdAt || existing?.createdAt || new Date().toISOString(),
@@ -272,8 +287,7 @@ export const AdminPanelView: React.FC = () => {
       }
       if (resSettings.ok) {
         const d = await resSettings.json();
-        if (d.success) {
-          setSystemSettings(d.data);
+        if (d.success && d.data) {
           setStoreName(d.data.storeName || '');
           setAdminWhatsapp(d.data.adminWhatsapp || '');
           if (d.data.planPricesCoins) {
@@ -283,13 +297,13 @@ export const AdminPanelView: React.FC = () => {
         }
       }
     } catch {
-      addToast('Failed to load admin dataset', 'error');
+      addToast('Failed to load Master Admin dataset', 'error');
     } finally {
       setIsLoading(false);
     }
   }, [isAdmin, addToast]);
 
-  const refreshLivePairedBots = useCallback(async () => {
+  const refreshLiveBotsOnly = useCallback(async () => {
     if (!isAdmin) return;
     try {
       const headers = withAuthHeaders({ 'Content-Type': 'application/json' });
@@ -313,91 +327,41 @@ export const AdminPanelView: React.FC = () => {
   }, [isAdmin]);
 
   useEffect(() => {
-    fetchAdminData();
+    void fetchAdminData();
   }, [fetchAdminData]);
 
   useEffect(() => {
     if (!isAdmin) return;
-    if (activeTab !== 'paired-bots' && activeTab !== 'overview') return;
+    if (activeTab !== 'overview' && activeTab !== 'bots') return;
     const timer = window.setInterval(() => {
-      refreshLivePairedBots();
+      void refreshLiveBotsOnly();
     }, 10000);
     return () => window.clearInterval(timer);
-  }, [isAdmin, activeTab, refreshLivePairedBots]);
+  }, [isAdmin, activeTab, refreshLiveBotsOnly]);
 
-  // If Not Authorized Master Admin: Strictly Block
+  // Strict Unauthorized Guard
   if (!isAdmin) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-20 text-center space-y-4">
-        <div className="w-16 h-16 rounded-3xl bg-rose-500/15 border-2 border-rose-500/50 flex items-center justify-center mx-auto text-rose-400 shadow-[0_0_30px_rgba(244,63,94,0.3)]">
+      <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
+        <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center mx-auto text-rose-400">
           <Lock className="w-8 h-8" />
         </div>
-        <h2 className="text-2xl font-black text-white">ACCESS DENIED</h2>
+        <h2 className="text-2xl font-bold text-white">ACCESS DENIED</h2>
         <p className="text-sm text-slate-400 leading-relaxed">
-          The requested console requires verified Root Master Administrator permissions.
-          Only <strong className="text-cyan-400 font-mono">epavenav@gmail.com</strong> (or master admin) is authorized to view this control center.
+          Master Admin Panel requires verified administrator credentials. Sign in with an authorized account such as{' '}
+          <span className="text-[#00F0FF] font-mono">epavenav@gmail.com</span>.
         </p>
       </div>
     );
   }
 
-  // --- ACTIONS ---
-
-  const handleModifyCoins = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!targetCustomer) return;
-    setIsCoinSubmitting(true);
-    soundFX.playClick();
-
-    try {
-      const res = await fetch('/api/admin/coins/adjust', {
-        method: 'POST',
-        headers: withAuthHeaders({
-          'Content-Type': 'application/json',
-        }),
-        body: JSON.stringify({
-          customerId: targetCustomer.id,
-          action: coinAction,
-          amount: coinAmount,
-          reason: coinReason,
-        }),
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        soundFX.playSuccess();
-        addToast(data.message, 'success');
-        setCoinModalOpen(false);
-
-        if (auth.currentUser?.emailVerified && targetCustomer.id && targetCustomer.id.length > 5 && typeof data.newBalance === 'number') {
-          try {
-            await updateDoc(doc(db, 'users', targetCustomer.id), { coins: data.newBalance });
-          } catch (fErr) {
-            handleFirestoreError(fErr, OperationType.UPDATE, `users/${targetCustomer.id}`, true);
-          }
-        }
-
-        await fetchAdminData();
-      } else {
-        addToast(data.message || 'Failed to adjust coins', 'error');
-      }
-    } catch (err: any) {
-      addToast(err?.message || 'Server error', 'error');
-    } finally {
-      setIsCoinSubmitting(false);
-    }
-  };
-
-  const [fulfillingId, setFulfillingId] = useState<string | null>(null);
-
+  // --- ADMIN ACTIONS ---
   const handleToggleSuspend = async (cust: AdminCustomer) => {
     soundFX.playClick();
     try {
       const res = await fetch('/api/admin/customers/suspend', {
         method: 'POST',
-        headers: withAuthHeaders({
-          'Content-Type': 'application/json',
-        }),
+        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           customerId: cust.id,
           isSuspended: !cust.isSuspended,
@@ -405,8 +369,7 @@ export const AdminPanelView: React.FC = () => {
       });
       const data = await res.json();
       if (data.success) {
-        addToast(`Customer ${cust.email} ${cust.isSuspended ? 'unsuspended' : 'suspended'}!`, 'info');
-
+        addToast(`User ${cust.email} ${cust.isSuspended ? 'unblocked' : 'blocked'}`, 'info');
         if (auth.currentUser?.emailVerified && cust.id && cust.id.length > 5) {
           try {
             await updateDoc(doc(db, 'users', cust.id), { isSuspended: !cust.isSuspended });
@@ -414,11 +377,10 @@ export const AdminPanelView: React.FC = () => {
             handleFirestoreError(fErr, OperationType.UPDATE, `users/${cust.id}`, true);
           }
         }
-
         await fetchAdminData();
       }
     } catch {
-      addToast('Failed to update suspension status', 'error');
+      addToast('Failed to update user account status', 'error');
     }
   };
 
@@ -432,7 +394,7 @@ export const AdminPanelView: React.FC = () => {
       const data = await res.json();
       if (data.success) {
         soundFX.playSuccess();
-        addToast(data.message, 'success');
+        addToast(data.message || 'Customer deleted', 'success');
         await fetchAdminData();
       }
     } catch {
@@ -440,29 +402,100 @@ export const AdminPanelView: React.FC = () => {
     }
   };
 
+  const handleModifyCoins = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetCustomer) return;
+    setIsCoinSubmitting(true);
+    soundFX.playClick();
+    try {
+      const res = await fetch('/api/admin/coins/adjust', {
+        method: 'POST',
+        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          customerId: targetCustomer.id,
+          action: coinAction,
+          amount: coinAmount,
+          reason: coinReason,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        soundFX.playSuccess();
+        addToast(data.message, 'success');
+        setCoinModalOpen(false);
+        if (
+          auth.currentUser?.emailVerified &&
+          targetCustomer.id &&
+          targetCustomer.id.length > 5 &&
+          typeof data.newBalance === 'number'
+        ) {
+          try {
+            await updateDoc(doc(db, 'users', targetCustomer.id), { coins: data.newBalance });
+          } catch (fErr) {
+            handleFirestoreError(fErr, OperationType.UPDATE, `users/${targetCustomer.id}`, true);
+          }
+        }
+        await fetchAdminData();
+      } else {
+        addToast(data.message || 'Failed to adjust coins', 'error');
+      }
+    } catch (err: any) {
+      addToast(err?.message || 'Server error', 'error');
+    } finally {
+      setIsCoinSubmitting(false);
+    }
+  };
+
+  const handleReviewSubscriptionRequest = async (
+    req: ManualPaymentRequestItem,
+    action: 'APPROVE' | 'REJECT',
+    reason?: string
+  ) => {
+    soundFX.playClick();
+    setReviewingSubId(req.id);
+    try {
+      const res = await fetch(`/api/subscriptions/admin/requests/${req.id}/review`, {
+        method: 'POST',
+        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          action,
+          rejectionReason:
+            action === 'REJECT' ? reason || 'Payment receipt could not be verified.' : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        soundFX.playSuccess();
+        addToast(data.message || `Request ${action.toLowerCase()}d`, 'success');
+        await Promise.all([fetchAdminData(), refreshSubscription()]);
+      } else {
+        addToast(data.message || 'Failed to process payment request', 'error');
+      }
+    } catch {
+      addToast('Server error reviewing payment request', 'error');
+    } finally {
+      setReviewingSubId(null);
+    }
+  };
+
   const handleFulfillPurchase = async (req: PurchaseRequest, action: 'APPROVE' | 'REJECT') => {
     soundFX.playClick();
     setFulfillingId(req.id);
-
     try {
       const adminEmail = user.email || 'admin';
       const res = await fetch('/api/admin/purchase-requests/fulfill', {
         method: 'POST',
-        headers: withAuthHeaders({
-          'Content-Type': 'application/json',
-        }),
+        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           requestId: req.id,
           action,
           adminNote: `Processed by ${adminEmail} at ${new Date().toLocaleTimeString()}`,
         }),
       });
-
       const data = await res.json();
       if (data.success) {
         soundFX.playSuccess();
-        addToast(data.message || `Purchase request ${action === 'APPROVE' ? 'approved' : 'rejected'} successfully!`, 'success');
-
+        addToast(data.message || 'Order processed', 'success');
         if (action === 'APPROVE' && req.customerId && auth.currentUser?.emailVerified) {
           try {
             const uRef = doc(db, 'users', req.customerId);
@@ -486,115 +519,21 @@ export const AdminPanelView: React.FC = () => {
             handleFirestoreError(fErr, OperationType.UPDATE, `users/${req.customerId}`, true);
           }
         }
-
         await fetchAdminData();
       } else {
-        addToast(data.message || 'Operation failed', 'error');
+        addToast(data.message || 'Order update failed', 'error');
       }
     } catch (err: any) {
-      addToast(err?.message || 'Error fulfilling request', 'error');
+      addToast(err?.message || 'Error fulfilling order', 'error');
     } finally {
       setFulfillingId(null);
     }
   };
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
+  const handleSaveBankConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     soundFX.playClick();
-    try {
-      const res = await fetch('/api/admin/settings', {
-        method: 'POST',
-        headers: withAuthHeaders({
-          'Content-Type': 'application/json',
-        }),
-        body: JSON.stringify({
-          storeName,
-          adminWhatsapp,
-          planPricesCoins: {
-            mini: 0,
-            pro: proCoinPrice,
-            business: businessCoinPrice,
-          },
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        soundFX.playSuccess();
-        addToast('System settings saved successfully!', 'success');
-        await fetchAdminData();
-      }
-    } catch {
-      addToast('Failed to save settings', 'error');
-    }
-  };
-
-  const handleReviewSubscriptionRequest = async (
-    req: ManualPaymentRequestItem,
-    action: 'APPROVE' | 'REJECT',
-    reason?: string
-  ) => {
-    soundFX.playClick();
-    setReviewingSubId(req.id);
-    try {
-      const res = await fetch(`/api/subscriptions/admin/requests/${req.id}/review`, {
-        method: 'POST',
-        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          action,
-          rejectionReason: action === 'REJECT' ? reason || 'Payment receipt could not be verified' : undefined,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        soundFX.playSuccess();
-        addToast(
-          data.message ||
-            (action === 'APPROVE'
-              ? `${req.packageId.toUpperCase()} activated for 30 days`
-              : 'Payment request rejected'),
-          'success'
-        );
-        setRejectingReqId(null);
-        setRejectReasonInput('');
-        await Promise.all([fetchAdminData(), refreshSubscription()]);
-      } else {
-        addToast(data.message || 'Failed to review payment request', 'error');
-      }
-    } catch {
-      addToast('Server error reviewing payment request', 'error');
-    } finally {
-      setReviewingSubId(null);
-    }
-  };
-
-  const handleDowngradeSubscription = async (userIdOrEmail: string) => {
-    soundFX.playClick();
-    setDowngradingId(userIdOrEmail);
-    try {
-      const res = await fetch('/api/subscriptions/admin/downgrade', {
-        method: 'POST',
-        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ userIdOrEmail }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        soundFX.playSuccess();
-        addToast(data.message || 'Account downgraded to MINI', 'success');
-        await Promise.all([fetchAdminData(), refreshSubscription()]);
-      } else {
-        addToast(data.message || 'Failed to downgrade account', 'error');
-      }
-    } catch {
-      addToast('Server error downgrading account', 'error');
-    } finally {
-      setDowngradingId(null);
-    }
-  };
-
-  const handleSaveSubscriptionConfig = async (e: React.FormEvent) => {
-    e.preventDefault();
-    soundFX.playClick();
-    setSavingSubConfig(true);
+    setSavingBankConfig(true);
     try {
       const res = await fetch('/api/subscriptions/admin/config', {
         method: 'POST',
@@ -618,19 +557,47 @@ export const AdminPanelView: React.FC = () => {
       const data = await res.json();
       if (res.ok && data.success) {
         soundFX.playSuccess();
-        addToast('Bank account details & monthly package prices saved!', 'success');
+        addToast('Bank account details saved and audited', 'success');
         await Promise.all([fetchAdminData(), refreshSubscription()]);
       } else {
-        addToast(data.message || 'Failed to save billing configuration', 'error');
+        addToast(data.message || 'Failed to save bank details', 'error');
       }
     } catch {
-      addToast('Server error saving billing configuration', 'error');
+      addToast('Server error saving bank details', 'error');
     } finally {
-      setSavingSubConfig(false);
+      setSavingBankConfig(false);
     }
   };
 
-  const handleViewSubscriptionReceipt = async (req: ManualPaymentRequestItem) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    soundFX.playClick();
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          storeName,
+          adminWhatsapp,
+          planPricesCoins: {
+            mini: 0,
+            pro: proCoinPrice,
+            business: businessCoinPrice,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        soundFX.playSuccess();
+        addToast('System settings saved', 'success');
+        await fetchAdminData();
+      }
+    } catch {
+      addToast('Failed to save settings', 'error');
+    }
+  };
+
+  const handleViewReceipt = async (req: ManualPaymentRequestItem) => {
     soundFX.playClick();
     if (receiptBlobUrl) {
       URL.revokeObjectURL(receiptBlobUrl);
@@ -640,16 +607,12 @@ export const AdminPanelView: React.FC = () => {
     setReceiptLoading(true);
     setReceiptLoadError(null);
     try {
-      const res = await fetch(req.receiptUrl, {
-        headers: withAuthHeaders(),
-      });
-      if (!res.ok) {
-        throw new Error(`Unable to fetch receipt (${res.status})`);
-      }
+      const res = await fetch(req.receiptUrl, { headers: withAuthHeaders() });
+      if (!res.ok) throw new Error(`Unable to fetch receipt (${res.status})`);
       const blob = await res.blob();
       setReceiptBlobUrl(URL.createObjectURL(blob));
     } catch (err: any) {
-      setReceiptLoadError(err?.message || 'Failed to load receipt image.');
+      setReceiptLoadError(err?.message || 'Failed to load receipt screenshot');
     } finally {
       setReceiptLoading(false);
     }
@@ -664,1975 +627,643 @@ export const AdminPanelView: React.FC = () => {
     setReceiptLoadError(null);
   };
 
-  const filteredCustomers = customers.filter((c) => {
-    const q = searchQuery.toLowerCase();
-    return (
-      c.email.toLowerCase().includes(q) ||
-      c.username.toLowerCase().includes(q) ||
-      c.id.toLowerCase().includes(q)
-    );
-  });
-
-  const filteredPurchases = purchases.filter((p) => {
-    if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
-    const q = searchQuery.toLowerCase();
-    return (
-      p.customerEmail.toLowerCase().includes(q) ||
-      p.referenceId.toLowerCase().includes(q) ||
-      p.itemName.toLowerCase().includes(q)
-    );
-  });
-
-  const formatUptimeLabel = (seconds?: number | null): string => {
-    const sec = Math.max(0, Math.floor(Number(seconds) || 0));
-    if (sec === 0) return '0s';
-    const d = Math.floor(sec / 86400);
-    const h = Math.floor((sec % 86400) / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = sec % 60;
-    if (d > 0) return `${d}d ${h}h ${m}m`;
-    if (h > 0) return `${h}h ${m}m`;
-    if (m > 0) return `${m}m ${s}s`;
-    return `${s}s`;
+  const handleMarkNotificationsRead = async (ids: string[] | 'ALL') => {
+    try {
+      const res = await fetch('/api/admin/notifications/read', {
+        method: 'POST',
+        headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ ids }),
+      });
+      if (res.ok) {
+        const resNotifs = await fetch('/api/admin/notifications', { headers: withAuthHeaders() });
+        if (resNotifs.ok) {
+          const d = await resNotifs.json();
+          if (d.success && Array.isArray(d.data)) setAdminNotifications(d.data);
+        }
+      }
+    } catch {}
   };
 
-  const formatLastActiveLabel = (iso?: string | null): string => {
-    if (!iso) return 'Unknown';
-    const ms = Date.parse(iso);
-    if (Number.isNaN(ms)) return 'Unknown';
-    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-    if (diffSec < 60) return 'Just now';
-    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-    return new Date(ms).toLocaleDateString();
-  };
+  const pendingPaymentsCount =
+    (subOverview?.revenue?.pendingCount || 0) +
+    purchases.filter((p) => p.status === 'PENDING').length;
+  const unreadNotifCount = adminNotifications.filter((n) => !n.read).length;
 
-  const enrichedPairedBots: PairedBotAccount[] = pairedBots.map((b) => {
-    const baseLower = (b.baseUserId || '').toLowerCase();
-    const custIdLower = (b.customerId || '').toLowerCase();
-    const emailLower = (b.customerEmail || '').toLowerCase();
-    const matchedCustomer = customers.find((c) => {
-      const cId = (c.id || '').toLowerCase();
-      const cEmail = (c.email || '').toLowerCase();
-      const emailKey = cEmail ? `user_${cEmail.replace(/[^a-z0-9_-]/g, '_')}` : '';
-      return (
-        (cId && (cId === baseLower || cId === custIdLower)) ||
-        (emailKey && emailKey === baseLower) ||
-        (cEmail && emailLower && cEmail === emailLower)
-      );
-    });
-
-    const resolvedName =
-      matchedCustomer?.username && matchedCustomer.username !== 'Customer'
-        ? matchedCustomer.username
-        : b.customerName || b.whatsappName || (b.baseUserId === 'primary' ? 'Master System Bot' : 'Unregistered Account');
-
-    const resolvedEmail = matchedCustomer?.email || b.customerEmail || null;
-    const resolvedCoins = typeof matchedCustomer?.coins === 'number' ? matchedCustomer.coins : b.customerCoins;
-
-    return {
-      ...b,
-      customerName: resolvedName,
-      customerEmail: resolvedEmail,
-      customerCoins: resolvedCoins,
-      customerSuspended: Boolean(matchedCustomer?.isSuspended ?? b.customerSuspended),
-    };
-  });
-
-  const onlinePairedBots = enrichedPairedBots.filter(
-    (b) => b.isOnline || b.connectionStatus === 'connected'
-  );
-  const onlineBotsCount = stats?.connectedBotsOnline ?? pairedBotsSummary?.onlineCount ?? onlinePairedBots.length;
-  const totalPairedCount = Math.max(enrichedPairedBots.length, stats?.totalPairedBots ?? 0);
-  const uniqueOnlineUsersCount = new Set(
-    onlinePairedBots.map((b) => (b.customerEmail || b.customerId || b.baseUserId || b.sessionId).toLowerCase())
-  ).size;
-
-  const pendingCount = purchases.filter((p) => p.status === 'PENDING').length;
-  const subPendingCount = subOverview?.revenue?.pendingCount ?? 0;
-
-  const menuSections = [
-    {
-      title: 'MAIN',
-      items: [
-        { id: 'overview' as AdminTab, label: 'Dashboard', icon: Activity, badge: 'LIVE', badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30' },
-        {
-          id: 'subscriptions' as AdminTab,
-          label: 'Subscriptions & Bank',
-          icon: CreditCard,
-          badge: subPendingCount > 0 ? `${subPendingCount} PENDING` : 'LKR',
-          badgeClass: subPendingCount > 0 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-        },
-      ],
-    },
-    {
-      title: 'MANAGE',
-      items: [
-        {
-          id: 'paired-bots' as AdminTab,
-          label: 'Connected Bots & Users',
-          icon: Cpu,
-          badge: onlineBotsCount > 0 ? `${onlineBotsCount} LIVE / ${totalPairedCount}` : `${totalPairedCount}`,
-          badgeClass: onlineBotsCount > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 text-slate-300 border-slate-700',
-        },
-        { id: 'bot-studio' as AdminTab, label: 'Bot & Baileys Studio', icon: Bot, badge: 'CLUSTER', badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
-        { id: 'voice' as AdminTab, label: 'Voice Auto-Replies', icon: Mic, badge: 'AUDIO', badgeClass: 'bg-pink-500/20 text-pink-300 border-pink-500/40' },
-        { id: 'customers' as AdminTab, label: 'Users & Customers', icon: Users, badge: `${customers.length}`, badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
-        { id: 'purchases' as AdminTab, label: 'Customer Orders', icon: ShoppingBag, badge: pendingCount > 0 ? `${pendingCount} PENDING` : '0', badgeClass: pendingCount > 0 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-slate-800 text-slate-400' },
-        { id: 'wallet' as AdminTab, label: 'Coins & Wallet Hub', icon: Coins, badge: 'GRANT/DEBIT', badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-        { id: 'plans' as AdminTab, label: 'Plan Pricing Matrix', icon: Tag, badge: 'MINI/PRO', badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
-        { id: 'site-design' as AdminTab, label: 'Site Design & CSS', icon: Palette, badge: 'STUDIO', badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
-        { id: 'settings' as AdminTab, label: 'Security & Settings', icon: SettingsIcon, badge: 'BRAND', badgeClass: 'bg-slate-800 text-slate-300' },
-      ],
-    },
-    {
-      title: 'TOOLS & AUDIT',
-      items: [
-        { id: 'audit' as AdminTab, label: 'Logs & Security Trail', icon: FileText, badge: 'SECURITY', badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
-      ],
-    },
+  const coreNavItems: {
+    id: MasterAdminTab;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    badge?: number;
+  }[] = [
+    { id: 'overview', label: 'Dashboard Overview', icon: Activity },
+    { id: 'bots', label: 'Bot Management', icon: Bot, badge: pairedBotsSummary?.onlineCount },
+    { id: 'channel-boost', label: 'Channel Boost', icon: Megaphone },
+    { id: 'users', label: 'Users Management', icon: Users },
+    { id: 'payments', label: 'Payment Approvals', icon: CreditCard, badge: pendingPaymentsCount },
+    { id: 'pro-subs', label: 'PRO Subscriptions', icon: Crown },
+    { id: 'business-subs', label: 'BUSINESS Subscriptions', icon: Building2 },
+    { id: 'packages', label: 'Plans & Packages', icon: Tag },
+    { id: 'bank', label: 'Bank Account', icon: Landmark },
+    { id: 'analytics', label: 'Revenue Analytics', icon: BarChart3 },
+    { id: 'notifications', label: 'Notifications', icon: Bell, badge: unreadNotifCount },
   ];
 
-  const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-[#0b0818] border-r border-purple-900/40 p-4 space-y-5 text-slate-200 overflow-y-auto w-72 shrink-0">
-      {/* Brand Lockup Header */}
-      <div className="flex items-center justify-between pb-3 border-b border-purple-900/30">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-600 via-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-[0_0_20px_rgba(124,58,237,0.5)] shrink-0">
-            <Zap className="w-6 h-6 fill-white stroke-none" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-base font-black tracking-tight text-white font-mono">TOPUP STORE</h2>
-              <span className="px-1.5 py-0.2 rounded bg-cyan-500/30 border border-cyan-400 text-cyan-300 text-[9px] font-mono font-bold uppercase">
-                STORE
-              </span>
-            </div>
-            <p className="text-[10px] text-slate-400 font-mono tracking-wide">MASTER BOARD CONSOLE</p>
-          </div>
+  const studioNavItems: {
+    id: MasterAdminTab;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+  }[] = [
+    { id: 'bot-studio', label: 'Bot & Baileys Studio', icon: Cpu },
+    { id: 'voice', label: 'Voice Auto-Replies', icon: Mic },
+    { id: 'wallet', label: 'Coins & Wallet Hub', icon: Coins },
+    { id: 'site-design', label: 'Site Design & CSS', icon: Palette },
+    { id: 'settings', label: 'Security & Settings', icon: SettingsIcon },
+    { id: 'audit', label: 'Admin Audit Trail', icon: FileText },
+  ];
+
+  const allNavItems = [...coreNavItems, ...studioNavItems];
+  const currentTabMeta = allNavItems.find((item) => item.id === activeTab) || coreNavItems[0];
+
+  const switchTab = (tab: string) => {
+    soundFX.playClick();
+    setActiveTab(tab as MasterAdminTab);
+    setMobileDrawerOpen(false);
+  };
+
+  const renderSidebarLinks = () => (
+    <div className="space-y-5">
+      <div>
+        <div className="px-3 pb-2 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500">
+          Master Operations
         </div>
-
-        <button
-          onClick={() => setMobileSidebarOpen(false)}
-          className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-xl bg-slate-800/40"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Menu Sections & Links */}
-      <div className="space-y-6 flex-1">
-        {menuSections.map((sec) => (
-          <div key={sec.title} className="space-y-1.5">
-            <div className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest px-2">
-              {sec.title}
-            </div>
-
-            <div className="space-y-1">
-              {sec.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      soundFX.playClick();
-                      setActiveTab(item.id);
-                      setMobileSidebarOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition-all ${
-                      isActive
-                        ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-bold shadow-[0_0_20px_rgba(124,58,237,0.4)]'
-                        : 'text-slate-400 hover:text-white hover:bg-purple-950/30'
+        <div className="space-y-1">
+          {coreNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => switchTab(item.id)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-gradient-to-r from-cyan-500/20 to-purple-500/15 border border-cyan-400/45 text-white font-semibold'
+                    : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      isActive ? 'text-[#00F0FF]' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold tabular-nums shrink-0 ${
+                      item.id === 'payments' || item.id === 'notifications'
+                        ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-purple-400'}`} />
-                      <span className="truncate">{item.label}</span>
-                    </div>
-
-                    {item.badge && (
-                      <span className={`px-2 py-0.5 rounded-full font-mono text-[9px] font-bold shrink-0 border ${
-                        isActive ? 'bg-white text-purple-950 font-black border-transparent' : item.badgeClass
-                      }`}>
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Bottom Callout Card (Matching Screenshot "POWER UP YOUR GAME") */}
-      <div className="p-4 rounded-3xl bg-gradient-to-b from-[#160d30] to-[#0e0821] border border-purple-500/30 text-center space-y-2.5 shadow-[0_0_25px_rgba(124,58,237,0.2)] mt-auto">
-        <div className="w-11 h-11 rounded-full border-2 border-purple-400/80 bg-purple-500/20 flex items-center justify-center text-purple-300 mx-auto shadow-[0_0_15px_rgba(168,85,247,0.4)] shrink-0">
-          <Bot className="w-6 h-6" />
+      <div>
+        <div className="px-3 pb-2 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500">
+          Studio &amp; System
         </div>
-        <div>
-          <div className="text-xs font-black text-white tracking-wider font-mono">POWER UP YOUR BOT</div>
-          <p className="text-[10px] text-slate-400 mt-0.5">Need Help? We're here to assist you!</p>
+        <div className="space-y-1">
+          {studioNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => switchTab(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-purple-500/20 border border-purple-400/45 text-white font-semibold'
+                    : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-purple-300' : 'text-slate-400'}`}
+                />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
         </div>
-        <a
-          href={`https://wa.me/${adminWhatsapp.replace(/\D/g, '')}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="w-full block py-2.5 px-3 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs shadow-md transition-all uppercase tracking-wide"
-        >
-          Contact Support
-        </a>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-[#05030c] text-slate-100 flex flex-col lg:flex-row font-sans -mt-6 -mx-3 sm:-mx-6">
-      {/* Desktop Persistent Sidebar */}
-      <div className="hidden lg:block shrink-0">
-        {renderSidebarContent()}
-      </div>
-
-      {/* Mobile Sidebar Overlay Drawer */}
-      <AnimatePresence>
-        {mobileSidebarOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden flex">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setMobileSidebarOpen(false)}
-              className="fixed inset-0 bg-black/80 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ x: '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="relative z-10"
-            >
-              {renderSidebarContent()}
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Main Right Area Workspace */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-        {/* Workspace Top Header Bar */}
-        <header className="p-4 sm:p-5 bg-[#0a0718]/90 backdrop-blur-md border-b border-purple-900/30 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-xl bg-purple-950/40 border border-purple-500/30 text-purple-300 hover:text-white"
-            >
-              <Zap className="w-5 h-5" />
-            </button>
-
-            <div>
+    <div className="min-h-screen bg-[#020612] text-slate-100 pb-24 lg:pb-10">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-5 pt-4 lg:pt-6">
+        <div className="flex flex-col lg:flex-row gap-5 items-start">
+          {/* Desktop Sidebar */}
+          <aside className="hidden lg:block w-64 shrink-0 sticky top-4 rounded-2xl border border-white/10 bg-[#050B16] p-3.5 max-h-[calc(100vh-2rem)] overflow-y-auto">
+            <div className="px-3 pb-4 mb-3 border-b border-white/10">
               <div className="flex items-center gap-2">
-                <h1 className="text-base sm:text-lg font-black text-white tracking-tight uppercase font-mono">
-                  {menuSections.flatMap(s => s.items).find(i => i.id === activeTab)?.label || activeTab}
-                </h1>
-                <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400 text-purple-300 font-mono text-[9px] font-bold">
-                  MASTER BOARD
-                </span>
+                <ShieldCheck className="w-5 h-5 text-[#00F0FF] shrink-0" />
+                <span className="text-sm font-black tracking-wide text-white">YASHI HALLS</span>
               </div>
-              <p className="text-[11px] text-slate-400 font-mono">
-                Authenticated Admin: <span className="text-cyan-300 font-bold">{user.email}</span>
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                soundFX.playClick();
-                setActiveTab('paired-bots');
-              }}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold font-mono transition-all cursor-pointer ${
-                onlineBotsCount > 0
-                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
-                  : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-300'
-              }`}
-              title="View currently connected WhatsApp bots and user details"
-            >
-              <span className={`w-2 h-2 rounded-full ${onlineBotsCount > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-              <span>{onlineBotsCount} Connected</span>
-              <span className="text-[10px] text-slate-400">/ {totalPairedCount} Paired</span>
-            </button>
-
-            <button
-              onClick={() => {
-                soundFX.playClick();
-                fetchAdminData();
-              }}
-              disabled={isLoading}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-purple-950/40 hover:bg-purple-900/50 border border-purple-500/40 text-purple-300 text-xs font-bold font-mono transition-all cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>Refresh Data</span>
-            </button>
-          </div>
-        </header>
-
-        {/* Workspace Body Content Area */}
-        <div className="p-4 sm:p-6 space-y-6 flex-1">
-
-      {/* TAB 1: OVERVIEW */}
-      {activeTab === 'overview' && (
-        <div className="space-y-6">
-          {/* Quick Metrics Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-            <button
-              type="button"
-              onClick={() => {
-                soundFX.playClick();
-                setActiveTab('paired-bots');
-              }}
-              className="p-4 rounded-2xl bg-gradient-to-br from-[#081a24] to-[#09121e] border border-emerald-500/40 hover:border-emerald-400 text-left space-y-1 transition-all cursor-pointer"
-            >
-              <span className="text-[11px] text-emerald-300 font-mono flex items-center gap-1.5">
-                <Wifi className="w-3.5 h-3.5" />
-                <span>CONNECTED BOTS</span>
-              </span>
-              <div className="text-2xl font-black text-emerald-400 font-mono">
-                {onlineBotsCount} <span className="text-xs font-normal text-slate-400">/ {totalPairedCount}</span>
-              </div>
-              <span className="text-[10px] text-emerald-300/90 font-mono">
-                {uniqueOnlineUsersCount} Active Users Online →
-              </span>
-            </button>
-
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-[#17273d] space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono">TOTAL CUSTOMERS</span>
-              <div className="text-2xl font-black text-white font-mono">{stats?.totalCustomers ?? customers.length}</div>
-              <span className="text-[10px] text-emerald-400">{stats?.activeCustomers ?? customers.length} Active</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-[#17273d] space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono">TOTAL CIRCULATION COINS</span>
-              <div className="text-2xl font-black text-amber-400 font-mono">{stats?.totalCoinsInCirculation ?? 0}</div>
-              <span className="text-[10px] text-slate-400">Across user wallets</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-[#17273d] space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono">PENDING PURCHASES</span>
-              <div className="text-2xl font-black text-cyan-400 font-mono">{stats?.pendingPurchases ?? 0}</div>
-              <span className="text-[10px] text-amber-400">Awaiting Admin Check</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-[#17273d] space-y-1">
-              <span className="text-[11px] text-slate-400 font-mono">SYSTEM HEALTH</span>
-              <div className="text-base font-black text-emerald-400 font-mono mt-1">OPERATIONAL</div>
-              <span className="text-[10px] text-slate-400">Baileys Cluster 24/7</span>
-            </div>
-          </div>
-
-          {/* Plan Distribution & Pending Request Callouts */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-5 rounded-3xl bg-[#081220] border border-[#15273f] space-y-3">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Crown className="w-4 h-4 text-cyan-400" />
-                <span>Tier Plan Distribution</span>
-              </h3>
-              <div className="grid grid-cols-3 gap-2 pt-1">
-                <div className="p-3 rounded-xl bg-[#0d1c2e] border border-emerald-500/30 text-center">
-                  <div className="text-xs font-mono text-emerald-400 font-bold">MINI (FREE)</div>
-                  <div className="text-xl font-mono font-black text-white mt-1">
-                    {stats?.planDistribution.mini ?? 0}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-[#0d1c2e] border border-cyan-500/30 text-center">
-                  <div className="text-xs font-mono text-cyan-400 font-bold">PRO (PAID)</div>
-                  <div className="text-xl font-mono font-black text-white mt-1">
-                    {stats?.planDistribution.pro ?? 0}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-[#0d1c2e] border border-amber-500/30 text-center">
-                  <div className="text-xs font-mono text-amber-400 font-bold">BUSINESS</div>
-                  <div className="text-xl font-mono font-black text-white mt-1">
-                    {stats?.planDistribution.business ?? 0}
-                  </div>
-                </div>
+              <div className="text-[10px] font-mono tracking-widest text-purple-300 mt-1">
+                MASTER ADMIN PANEL
               </div>
             </div>
+            {renderSidebarLinks()}
+          </aside>
 
-            <div className="p-5 rounded-3xl bg-[#081220] border border-[#15273f] space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <CreditCard className="w-4 h-4 text-amber-400" />
-                  <span>Subscription Revenue &amp; Pending Receipts</span>
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('subscriptions')}
-                  className="text-xs font-mono text-cyan-400 hover:underline cursor-pointer"
+          {/* Mobile Drawer */}
+          <AnimatePresence>
+            {mobileDrawerOpen && (
+              <div className="fixed inset-0 z-50 lg:hidden flex">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+                />
+                <motion.div
+                  initial={{ x: -280 }}
+                  animate={{ x: 0 }}
+                  exit={{ x: -280 }}
+                  transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+                  className="relative w-72 max-w-[85vw] h-full bg-[#050B16] border-r border-cyan-500/30 p-4 overflow-y-auto z-10"
                 >
-                  Open Approvals →
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="p-3 rounded-xl bg-[#0c1828] border border-white/10">
-                  <div className="text-slate-400">Total Subscription Revenue</div>
-                  <div className="text-lg font-bold font-mono tabular-nums text-amber-300 mt-0.5">
-                    LKR {(subOverview?.revenue?.totalRevenueLkr ?? 0).toLocaleString()}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-[#0c1828] border border-white/10">
-                  <div className="text-slate-400">Pending Bank Receipts</div>
-                  <div className="text-lg font-bold font-mono tabular-nums text-cyan-300 mt-0.5">
-                    {subOverview?.revenue?.pendingCount ?? 0}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Live Currently Connected Bot Users Panel */}
-          <div className="p-5 rounded-3xl bg-[#081220] border border-emerald-500/30 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className={`w-2.5 h-2.5 rounded-full ${onlineBotsCount > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                <h3 className="text-sm font-bold text-white">
-                  Currently Connected Bots &amp; Users ({onlinePairedBots.length} Online / {enrichedPairedBots.length} Paired)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('paired-bots')}
-                className="text-xs font-mono text-emerald-400 hover:underline cursor-pointer"
-              >
-                Open Full Connected Bots Console →
-              </button>
-            </div>
-
-            {onlinePairedBots.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[#0c1828] border border-[#162740] text-center text-xs font-mono text-slate-400">
-                No WhatsApp bots are currently online. Total saved/paired sessions: {enrichedPairedBots.length}.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {onlinePairedBots.slice(0, 6).map((bot) => {
-                  const phoneDisplay =
-                    bot.pairedNumber && bot.pairedNumber !== 'Unknown'
-                      ? (bot.pairedNumber.startsWith('+') ? bot.pairedNumber : `+${bot.pairedNumber}`)
-                      : 'Connected';
-                  return (
-                    <div
-                      key={`overview-live-${bot.sessionId}`}
-                      className="p-3.5 rounded-2xl bg-[#0b1828] border border-emerald-500/25 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">
-                            {bot.customerName || 'User'}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-400 truncate">
-                            {bot.customerEmail || bot.baseUserId}
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[9px] font-bold shrink-0">
-                          ONLINE
-                        </span>
+                  <div className="flex items-center justify-between pb-4 mb-4 border-b border-white/10">
+                    <div>
+                      <div className="text-sm font-black text-white flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-[#00F0FF]" />
+                        <span>YASHI HALLS</span>
                       </div>
-                      <div className="flex items-center justify-between text-xs font-mono pt-1 border-t border-white/5">
-                        <span className="text-cyan-300 font-bold">{phoneDisplay}</span>
-                        <span className="text-amber-300 uppercase text-[10px] font-bold">
-                          {bot.botCategory === 'autoreply' ? 'AUTO-REPLY' : bot.plan}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                        <span>Uptime: {formatUptimeLabel(bot.uptimeSeconds)}</span>
-                        <span>{bot.totalMessagesReceived} msgs · {bot.totalCommandsExecuted} cmds</span>
-                      </div>
+                      <div className="text-[10px] font-mono text-purple-300">MASTER ADMIN PANEL</div>
                     </div>
-                  );
-                })}
+                    <button
+                      type="button"
+                      onClick={() => setMobileDrawerOpen(false)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                  {renderSidebarLinks()}
+                </motion.div>
               </div>
             )}
-          </div>
-        </div>
-      )}
+          </AnimatePresence>
 
-      {/* TAB: SUBSCRIPTIONS & MANUAL BANK TRANSFER HUB */}
-      {activeTab === 'subscriptions' && (
-        <div className="space-y-5">
-          {/* Revenue & Active/Expired KPIs */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-[#17273d] space-y-1">
-              <span className="text-[11px] text-slate-400">Total Revenue</span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-amber-300">
-                LKR {(subOverview?.revenue?.totalRevenueLkr ?? 0).toLocaleString()}
-              </div>
-              <span className="text-[11px] text-slate-400 font-mono tabular-nums">
-                {subOverview?.revenue?.approvedCount ?? 0} approved payments
-              </span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-cyan-500/30 space-y-1">
-              <span className="text-[11px] text-slate-400">PRO Subscriptions</span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-cyan-300">
-                LKR {(subOverview?.revenue?.proRevenueLkr ?? 0).toLocaleString()}
-              </div>
-              <span className="text-[11px] text-cyan-400 font-mono tabular-nums">
-                {subOverview?.revenue?.proActiveCount ?? 0} active accounts
-              </span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-amber-500/30 space-y-1">
-              <span className="text-[11px] text-slate-400">BUSINESS Subscriptions</span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#FBBF24]">
-                LKR {(subOverview?.revenue?.businessRevenueLkr ?? 0).toLocaleString()}
-              </div>
-              <span className="text-[11px] text-amber-300 font-mono tabular-nums">
-                {subOverview?.revenue?.businessActiveCount ?? 0} active accounts
-              </span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-[#09121e] border border-[#17273d] space-y-1">
-              <span className="text-[11px] text-slate-400">Pending &amp; Expired</span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-white">
-                {subOverview?.revenue?.pendingCount ?? 0} <span className="text-xs font-normal text-slate-400">pending</span>
-              </div>
-              <span className="text-[11px] text-rose-400 font-mono tabular-nums">
-                {subOverview?.revenue?.expiredCount ?? 0} expired
-              </span>
-            </div>
-          </div>
-
-          {/* Sub-section Switcher */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-3">
-            <button
-              type="button"
-              onClick={() => setSubSection('requests')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subSection === 'requests'
-                  ? 'bg-cyan-500 text-slate-950'
-                  : 'bg-[#09121e] text-slate-300 border border-[#17273d]'
-              }`}
-            >
-              Payment Requests ({subOverview?.requests?.length ?? 0})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubSection('directory')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subSection === 'directory'
-                  ? 'bg-cyan-500 text-slate-950'
-                  : 'bg-[#09121e] text-slate-300 border border-[#17273d]'
-              }`}
-            >
-              Active &amp; Expired Subscriptions ({subOverview?.subscriptions?.length ?? 0})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubSection('config')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subSection === 'config'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-[#09121e] text-slate-300 border border-[#17273d]'
-              }`}
-            >
-              Bank Account &amp; Package Prices
-            </button>
-          </div>
-
-          {/* Sub-section 1: Manual Bank Transfer Approvals Queue */}
-          {subSection === 'requests' && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5 overflow-x-auto">
-                  {(['ALL', 'PENDING', 'APPROVED', 'REJECTED'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setSubReqFilter(st)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold whitespace-nowrap shrink-0 cursor-pointer ${
-                        subReqFilter === st
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'bg-[#09121e] text-slate-400 border border-[#17273d]'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-2 bg-[#09121e] border border-[#162740] rounded-xl px-3 py-2 text-xs text-white sm:w-72">
-                  <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <input
-                    type="text"
-                    value={subSearch}
-                    onChange={(e) => setSubSearch(e.target.value)}
-                    placeholder="Search email, order, tx ref..."
-                    className="bg-transparent flex-1 focus:outline-none text-white"
-                  />
-                </div>
-              </div>
-
-              {(() => {
-                const q = subSearch.trim().toLowerCase();
-                const list = (subOverview?.requests || []).filter((r) => {
-                  if (subReqFilter !== 'ALL' && r.status !== subReqFilter) return false;
-                  if (!q) return true;
-                  return (
-                    r.customerEmail.toLowerCase().includes(q) ||
-                    r.customerName.toLowerCase().includes(q) ||
-                    r.orderRef.toLowerCase().includes(q) ||
-                    r.transactionReference.toLowerCase().includes(q)
-                  );
-                });
-
-                if (list.length === 0) {
-                  return (
-                    <div className="p-10 text-center text-xs text-slate-400 rounded-2xl bg-[#081220] border border-[#15273f]">
-                      No manual bank transfer payment requests match the current filter.
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="space-y-3">
-                    {list.map((req) => (
-                      <div
-                        key={req.id}
-                        className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${
-                          req.status === 'PENDING'
-                            ? 'bg-[#091529] border-cyan-500/45'
-                            : 'bg-[#081220] border-[#15273f]'
-                        }`}
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
-                          <div className="space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-bold text-white text-sm">{req.orderRef}</span>
-                              <span className="text-xs font-bold uppercase text-cyan-300">
-                                {req.packageId}
-                              </span>
-                              <span
-                                className={`text-xs font-mono font-bold ${
-                                  req.status === 'APPROVED'
-                                    ? 'text-emerald-400'
-                                    : req.status === 'REJECTED'
-                                    ? 'text-rose-400'
-                                    : 'text-amber-400'
-                                }`}
-                              >
-                                {req.status}
-                              </span>
-                            </div>
-                            <div className="text-xs text-slate-300">
-                              <span className="font-semibold text-white">{req.customerName}</span> ({req.customerEmail})
-                            </div>
-                          </div>
-
-                          <div className="text-left sm:text-right">
-                            <div className="text-lg font-bold font-mono tabular-nums text-amber-300">
-                              LKR {req.expectedAmountLkr.toLocaleString()}
-                            </div>
-                            <div className="text-[11px] text-slate-400 font-mono">
-                              Paid: {req.paymentDate} · Submitted: {new Date(req.submittedAt).toLocaleString()}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                          <div className="space-y-1">
-                            <div className="text-slate-300 font-mono">
-                              Transaction Ref: <strong className="text-white">{req.transactionReference}</strong>
-                            </div>
-                            {req.notes && <div className="text-slate-400">Note: {req.notes}</div>}
-                            {req.rejectionReason && (
-                              <div className="text-rose-400">Rejection Reason: {req.rejectionReason}</div>
-                            )}
-                            {req.activatedUntil && (
-                              <div className="text-emerald-400 font-mono">
-                                Activated until: {new Date(req.activatedUntil).toLocaleDateString()}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleViewSubscriptionReceipt(req)}
-                              className="px-3 py-2 rounded-xl border border-white/15 bg-black/30 hover:border-cyan-400/50 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5 text-cyan-400" />
-                              <span>View Receipt</span>
-                            </button>
-
-                            {req.status === 'PENDING' && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={reviewingSubId === req.id}
-                                  onClick={() => handleReviewSubscriptionRequest(req, 'APPROVE')}
-                                  className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>
-                                    {reviewingSubId === req.id ? 'Activating...' : 'Approve (30 Days)'}
-                                  </span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  disabled={reviewingSubId === req.id}
-                                  onClick={() => {
-                                    setRejectingReqId(rejectingReqId === req.id ? null : req.id);
-                                    setRejectReasonInput('');
-                                  }}
-                                  className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-xs cursor-pointer disabled:opacity-50"
-                                >
-                                  Reject
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        {rejectingReqId === req.id && req.status === 'PENDING' && (
-                          <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row gap-2">
-                            <input
-                              type="text"
-                              value={rejectReasonInput}
-                              onChange={(e) => setRejectReasonInput(e.target.value)}
-                              placeholder="Enter rejection reason (e.g. Unclear receipt or mismatch amount)"
-                              className="flex-1 rounded-xl border border-rose-500/40 bg-black/40 px-3 py-2 text-xs text-white focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={reviewingSubId === req.id}
-                              onClick={() => handleReviewSubscriptionRequest(req, 'REJECT', rejectReasonInput)}
-                              className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              Confirm Reject
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
+          {/* Main Workspace */}
+          <div className="flex-1 min-w-0 w-full space-y-5">
+            {/* Top Header Bar */}
+            <header className="rounded-2xl border border-white/10 bg-[#060C18] px-4 py-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(true)}
+                  className="lg:hidden p-2 rounded-xl border border-white/10 bg-[#091224] text-cyan-300 cursor-pointer"
+                  aria-label="Open Master Admin Navigation"
+                >
+                  <Menu className="w-4 h-4" />
+                </button>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-cyan-300">
+                    YASHI HALLS · MASTER ADMIN PANEL
                   </div>
-                );
-              })()}
-            </div>
-          )}
-
-          {/* Sub-section 2: Active & Expired Subscriptions Directory */}
-          {subSection === 'directory' && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5">
-                  {(['ALL', 'ACTIVE', 'EXPIRED'] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => setSubDirFilter(f)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold cursor-pointer ${
-                        subDirFilter === f
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'bg-[#09121e] text-slate-400 border border-[#17273d]'
-                      }`}
-                    >
-                      {f}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-2 bg-[#09121e] border border-[#162740] rounded-xl px-3 py-2 text-xs text-white sm:w-72">
-                  <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <input
-                    type="text"
-                    value={subSearch}
-                    onChange={(e) => setSubSearch(e.target.value)}
-                    placeholder="Filter by email or reference..."
-                    className="bg-transparent flex-1 focus:outline-none text-white"
-                  />
+                  <h1 className="text-lg sm:text-xl font-bold text-white truncate">
+                    {currentTabMeta.label}
+                  </h1>
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-[#081220] border border-[#15273f] overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#0e1c2d] text-slate-400 font-mono border-b border-[#162740]">
-                      <tr>
-                        <th className="p-3.5">User</th>
-                        <th className="p-3.5">Plan</th>
-                        <th className="p-3.5">Status</th>
-                        <th className="p-3.5">Activated</th>
-                        <th className="p-3.5">Expires</th>
-                        <th className="p-3.5">Days Left</th>
-                        <th className="p-3.5">Reference</th>
-                        <th className="p-3.5 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#122238] text-slate-200">
-                      {(() => {
-                        const q = subSearch.trim().toLowerCase();
-                        const rows = (subOverview?.subscriptions || []).filter((s) => {
-                          if (subDirFilter !== 'ALL' && s.status !== subDirFilter) return false;
-                          if (!q) return true;
-                          return (
-                            s.email.toLowerCase().includes(q) ||
-                            s.username.toLowerCase().includes(q) ||
-                            (s.paymentReference || '').toLowerCase().includes(q)
-                          );
-                        });
-                        if (rows.length === 0) {
-                          return (
-                            <tr>
-                              <td colSpan={8} className="p-8 text-center text-slate-400">
-                                No subscription records found.
-                              </td>
-                            </tr>
-                          );
-                        }
-                        return rows.map((s) => (
-                          <tr key={s.userId} className="hover:bg-white/[0.02]">
-                            <td className="p-3.5">
-                              <div className="font-bold text-white">{s.username}</div>
-                              <div className="text-[11px] text-slate-400 font-mono">{s.email}</div>
-                            </td>
-                            <td className="p-3.5 font-mono font-bold uppercase text-cyan-300">
-                              {s.plan}
-                            </td>
-                            <td className="p-3.5 font-mono font-bold">
-                              <span
-                                className={
-                                  s.status === 'ACTIVE'
-                                    ? 'text-emerald-400'
-                                    : s.status === 'EXPIRED'
-                                    ? 'text-rose-400'
-                                    : 'text-slate-400'
-                                }
-                              >
-                                {s.status}
-                              </span>
-                            </td>
-                            <td className="p-3.5 font-mono tabular-nums text-slate-400 whitespace-nowrap">
-                              {s.activatedAt ? new Date(s.activatedAt).toLocaleDateString() : '—'}
-                            </td>
-                            <td className="p-3.5 font-mono tabular-nums text-slate-400 whitespace-nowrap">
-                              {s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '—'}
-                            </td>
-                            <td className="p-3.5 font-mono tabular-nums font-bold text-white whitespace-nowrap">
-                              {s.plan === 'mini' ? 'Free' : `${s.daysRemaining}d`}
-                            </td>
-                            <td className="p-3.5 font-mono text-slate-300 whitespace-nowrap">
-                              {s.paymentReference || '—'}
-                            </td>
-                            <td className="p-3.5 text-right whitespace-nowrap">
-                              {s.plan !== 'mini' && (
-                                <button
-                                  type="button"
-                                  disabled={downgradingId === s.email}
-                                  onClick={() => handleDowngradeSubscription(s.email)}
-                                  className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-[11px] cursor-pointer disabled:opacity-50"
-                                >
-                                  {downgradingId === s.email ? 'Updating...' : 'Downgrade to MINI'}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ));
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Sub-section 3: Editable Bank Details & Monthly LKR Pricing */}
-          {subSection === 'config' && (
-            <form
-              onSubmit={handleSaveSubscriptionConfig}
-              className="rounded-2xl bg-[#081220] border border-[#15273f] p-5 sm:p-6 space-y-5"
-            >
-              <div className="flex items-center gap-2.5 border-b border-white/10 pb-3">
-                <Landmark className="w-5 h-5 text-amber-400" />
-                <div>
-                  <h3 className="text-base font-bold text-white">
-                    Bank Transfer Account &amp; Monthly Package Pricing
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Displayed directly on the customer Subscription Purchase page
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Bank Name</label>
-                  <input
-                    type="text"
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                    className="w-full rounded-xl border border-[#17273d] bg-[#0a1422] px-3 py-2 text-xs text-white"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Account Holder Name</label>
-                  <input
-                    type="text"
-                    value={accountName}
-                    onChange={(e) => setAccountName(e.target.value)}
-                    className="w-full rounded-xl border border-[#17273d] bg-[#0a1422] px-3 py-2 text-xs text-white"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Account Number</label>
-                  <input
-                    type="text"
-                    value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value)}
-                    className="w-full rounded-xl border border-[#17273d] bg-[#0a1422] px-3 py-2 text-xs font-mono text-white"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Branch Name</label>
-                  <input
-                    type="text"
-                    value={branchName}
-                    onChange={(e) => setBranchName(e.target.value)}
-                    className="w-full rounded-xl border border-[#17273d] bg-[#0a1422] px-3 py-2 text-xs text-white"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">SWIFT / Bank Code (Optional)</label>
-                  <input
-                    type="text"
-                    value={swiftOrCode}
-                    onChange={(e) => setSwiftOrCode(e.target.value)}
-                    className="w-full rounded-xl border border-[#17273d] bg-[#0a1422] px-3 py-2 text-xs font-mono text-white"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-cyan-300">PRO Price (LKR / mo)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={proPriceLkr}
-                      onChange={(e) => setProPriceLkr(Number(e.target.value))}
-                      className="w-full rounded-xl border border-cyan-500/40 bg-[#0a1422] px-3 py-2 text-xs font-mono text-white"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-amber-300">BUSINESS Price (LKR / mo)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={businessPriceLkr}
-                      onChange={(e) => setBusinessPriceLkr(Number(e.target.value))}
-                      className="w-full rounded-xl border border-amber-500/40 bg-[#0a1422] px-3 py-2 text-xs font-mono text-white"
-                      required
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-300">Transfer Instructions</label>
-                <textarea
-                  rows={3}
-                  value={bankInstructions}
-                  onChange={(e) => setBankInstructions(e.target.value)}
-                  className="w-full rounded-xl border border-[#17273d] bg-[#0a1422] px-3 py-2 text-xs text-white"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={savingSubConfig}
-                className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs uppercase tracking-wider cursor-pointer disabled:opacity-60"
-              >
-                {savingSubConfig ? 'Saving...' : 'Save Bank Details & LKR Pricing'}
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-
-      {/* TAB: CONNECTED WHATSAPP BOTS & USERS */}
-      {activeTab === 'paired-bots' && (() => {
-        const filteredBots = enrichedPairedBots.filter((b) => {
-          const isOnline = b.isOnline || b.connectionStatus === 'connected';
-          if (pairedBotStatusFilter === 'ONLINE' && !isOnline) return false;
-          if (pairedBotStatusFilter === 'OFFLINE' && isOnline) return false;
-          if (pairedBotTypeFilter === 'autoreply' && b.botCategory !== 'autoreply') return false;
-          if (
-            (pairedBotTypeFilter === 'mini' ||
-              pairedBotTypeFilter === 'pro' ||
-              pairedBotTypeFilter === 'business') &&
-            b.plan !== pairedBotTypeFilter
-          ) {
-            return false;
-          }
-          const q = searchQuery.trim().toLowerCase();
-          if (!q) return true;
-          return (
-            (b.pairedNumber || '').toLowerCase().includes(q) ||
-            (b.whatsappName || '').toLowerCase().includes(q) ||
-            (b.customerName || '').toLowerCase().includes(q) ||
-            (b.customerEmail || '').toLowerCase().includes(q) ||
-            (b.sessionId || '').toLowerCase().includes(q) ||
-            (b.ownerNumber || '').toLowerCase().includes(q) ||
-            (b.botName || '').toLowerCase().includes(q)
-          );
-        });
-
-        const totalMessagesAll = enrichedPairedBots.reduce((acc, b) => acc + (b.totalMessagesReceived || 0), 0);
-        const totalCommandsAll = enrichedPairedBots.reduce((acc, b) => acc + (b.totalCommandsExecuted || 0), 0);
-        const miniCount = enrichedPairedBots.filter((b) => b.plan === 'mini' && b.botCategory !== 'autoreply').length;
-        const proCount = enrichedPairedBots.filter((b) => b.plan === 'pro' && b.botCategory !== 'autoreply').length;
-        const bizCount = enrichedPairedBots.filter((b) => b.plan === 'business' || b.botCategory === 'business').length;
-        const autoReplyCount = enrichedPairedBots.filter((b) => b.botCategory === 'autoreply').length;
-
-        return (
-          <div className="space-y-4">
-            {/* Summary Metrics Bar */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className="p-4 rounded-2xl bg-gradient-to-br from-[#071d20] to-[#09121e] border border-emerald-500/40 space-y-1">
-                <span className="text-[11px] text-emerald-300 font-mono uppercase flex items-center gap-1.5">
-                  <Wifi className="w-3.5 h-3.5" />
-                  <span>ONLINE BOTS NOW</span>
-                </span>
-                <div className="text-2xl font-black text-emerald-400 font-mono">
-                  {onlineBotsCount} <span className="text-sm font-normal text-slate-400">/ {enrichedPairedBots.length}</span>
-                </div>
-                <span className="text-[10px] text-emerald-300/90 font-mono">
-                  Active WhatsApp Sessions Live
-                </span>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#09121e] border border-cyan-500/30 space-y-1">
-                <span className="text-[11px] text-slate-400 font-mono uppercase flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>CONNECTED USERS</span>
-                </span>
-                <div className="text-2xl font-black text-white font-mono">
-                  {uniqueOnlineUsersCount} <span className="text-xs font-normal text-slate-400">Online Users</span>
-                </div>
-                <span className="text-[10px] text-cyan-400 font-mono">
-                  {enrichedPairedBots.length} Total Paired Bots
-                </span>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#09121e] border border-amber-500/30 space-y-1">
-                <span className="text-[11px] text-slate-400 font-mono uppercase">BY PLAN / BOT TYPE</span>
-                <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono font-bold">
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                    MINI: {miniCount}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                    PRO: {proCount}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                    BIZ: {bizCount}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-pink-500/15 text-pink-300 border border-pink-500/30">
-                    AUTO: {autoReplyCount}
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#09121e] border border-purple-500/30 space-y-1">
-                <span className="text-[11px] text-slate-400 font-mono uppercase">LIVE BOT ACTIVITY</span>
-                <div className="text-2xl font-black text-purple-300 font-mono">
-                  {totalMessagesAll.toLocaleString()} <span className="text-xs font-normal text-slate-400">msgs</span>
-                </div>
-                <span className="text-[10px] text-amber-300 font-mono">
-                  {totalCommandsAll.toLocaleString()} Commands Executed
-                </span>
-              </div>
-            </div>
-
-            {/* Filter & Search Toolbar */}
-            <div className="p-3.5 rounded-2xl bg-[#09121e] border border-[#162740] space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      { id: 'ALL', label: `All (${enrichedPairedBots.length})` },
-                      { id: 'ONLINE', label: `Online Now (${onlinePairedBots.length})` },
-                      { id: 'OFFLINE', label: `Disconnected (${enrichedPairedBots.length - onlinePairedBots.length})` },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setPairedBotStatusFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                        pairedBotStatusFilter === f.id
-                          ? 'bg-emerald-500 text-slate-950'
-                          : 'bg-[#0d1828] text-slate-300 border border-[#1b2f4b] hover:border-slate-500'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      { id: 'ALL', label: 'All Types' },
-                      { id: 'mini', label: 'MINI' },
-                      { id: 'pro', label: 'PRO' },
-                      { id: 'business', label: 'BUSINESS' },
-                      { id: 'autoreply', label: 'AUTO-REPLY' },
-                    ] as const
-                  ).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setPairedBotTypeFilter(t.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
-                        pairedBotTypeFilter === t.id
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'bg-[#0d1828] text-slate-400 border border-[#1b2f4b] hover:text-white'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-[#060d18] border border-[#162740] rounded-xl px-3.5 py-2 text-xs text-white">
-                  <Search className="w-4 h-4 text-slate-400 shrink-0" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search by Phone Number, User Name, Email, WhatsApp Name, Bot Name, or Session ID..."
-                    className="bg-transparent flex-1 focus:outline-none placeholder-slate-500 text-white font-mono"
-                  />
-                </div>
-                <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5 px-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Auto-refreshing every 10s{lastPairedSyncAt ? ` · Updated ${lastPairedSyncAt}` : ''}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Paired Bots & Users Cards Grid */}
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {filteredBots.length === 0 ? (
-                <div className="col-span-full p-12 text-center text-xs text-slate-500 font-mono rounded-3xl bg-[#081220] border border-[#15273f]">
-                  No connected or paired WhatsApp bot accounts match your current filter.
-                </div>
-              ) : (
-                filteredBots.map((bot, idx) => {
-                  const isOnline = bot.isOnline || bot.connectionStatus === 'connected';
-                  const isConnecting =
-                    bot.connectionStatus === 'connecting' ||
-                    bot.connectionStatus === 'reconnecting' ||
-                    bot.connectionStatus === 'qr_ready' ||
-                    bot.connectionStatus === 'pairing_code_ready';
-                  const formattedPhone =
-                    bot.pairedNumber && bot.pairedNumber !== 'Unknown'
-                      ? (bot.pairedNumber.startsWith('+') ? bot.pairedNumber : `+${bot.pairedNumber}`)
-                      : 'Pending Pair';
-                  const waClean = bot.pairedNumber && bot.pairedNumber !== 'Unknown' ? bot.pairedNumber.replace(/\D/g, '') : '';
-                  const avatarChar = (bot.customerName || bot.whatsappName || 'U').charAt(0).toUpperCase();
-                  const categoryBadge =
-                    bot.botCategory === 'autoreply'
-                      ? { label: 'AUTO-REPLY BOT', cls: 'bg-pink-500/15 text-pink-300 border-pink-500/40' }
-                      : bot.botCategory === 'business'
-                        ? { label: 'BUSINESS BOT', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40' }
-                        : { label: 'MAIN BOT', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40' };
-
-                  return (
-                    <div
-                      key={`paired-bot-${bot.id}-${idx}`}
-                      className={`p-5 rounded-3xl border transition-all space-y-4 ${
-                        isOnline
-                          ? 'bg-gradient-to-br from-[#081929] to-[#0c1d31] border-emerald-500/40 shadow-[0_0_25px_rgba(16,185,129,0.12)]'
-                          : isConnecting
-                            ? 'bg-gradient-to-br from-[#16150a] to-[#0a1423] border-amber-500/40'
-                            : 'bg-[#081220] border-[#15273f]'
-                      }`}
-                    >
-                      {/* Top Header: Number, WhatsApp Profile, Status */}
-                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#14263e] pb-3.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 ${
-                              isOnline
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                : isConnecting
-                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                                  : 'bg-slate-800 text-slate-400 border border-slate-700'
-                            }`}
-                          >
-                            {isOnline ? <Wifi className="w-5 h-5" /> : <WifiOff className="w-5 h-5" />}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-black text-white text-base flex items-center gap-1.5">
-                                <Phone className="w-3.5 h-3.5 text-cyan-400" />
-                                <span>{formattedPhone}</span>
-                              </span>
-                              {bot.whatsappName && (
-                                <span className="text-xs font-semibold text-cyan-300 truncate max-w-[160px]">
-                                  (~{bot.whatsappName})
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-400 font-mono mt-0.5 truncate">
-                              Bot: <strong className="text-white">{bot.botName}</strong> · Prefix:{' '}
-                              <span className="text-cyan-300">[ {bot.prefix || '.'} ]</span> · Mode:{' '}
-                              <span className="uppercase">{bot.botMode}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          <span className={`px-2 py-0.5 rounded-lg border font-mono text-[9px] font-bold ${categoryBadge.cls}`}>
-                            {categoryBadge.label}
-                          </span>
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full font-mono text-[9px] font-bold uppercase border ${
-                              isOnline
-                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                : isConnecting
-                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                  : 'bg-slate-800 text-slate-400 border-slate-700'
-                            }`}
-                          >
-                            {isOnline
-                              ? '● ONLINE'
-                              : isConnecting
-                                ? `◌ ${bot.connectionStatus.replace(/_/g, ' ').toUpperCase()}`
-                                : '○ DISCONNECTED'}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Connected Customer / Owner Details Block */}
-                      <div className="p-3.5 rounded-2xl bg-[#060e1a] border border-[#14263e] flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600 to-cyan-500 flex items-center justify-center text-white font-black text-xs shrink-0">
-                            {avatarChar}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-white truncate">
-                                {bot.customerName || 'Registered User'}
-                              </span>
-                              {bot.customerSuspended && (
-                                <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[9px] font-mono font-bold">
-                                  SUSPENDED
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 truncate">
-                              <Mail className="w-3 h-3 text-slate-500 shrink-0" />
-                              <span className="truncate">{bot.customerEmail || `Session ID: ${bot.baseUserId}`}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
-                          <span
-                            className={`px-2 py-1 rounded-lg border font-bold uppercase ${
-                              bot.plan === 'business'
-                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                                : bot.plan === 'pro'
-                                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
-                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                            }`}
-                          >
-                            {bot.plan.toUpperCase()} PLAN
-                          </span>
-                          {bot.subscriptionStatus === 'ACTIVE' && typeof bot.subscriptionDaysRemaining === 'number' && bot.subscriptionDaysRemaining < 9000 && (
-                            <span className="px-2 py-1 rounded-lg bg-[#0d1c2e] border border-[#1d3454] text-slate-300 flex items-center gap-1">
-                              <Calendar className="w-3 h-3 text-cyan-400" />
-                              <span>{bot.subscriptionDaysRemaining}d left</span>
-                            </span>
-                          )}
-                          {typeof bot.customerCoins === 'number' && (
-                            <span className="px-2 py-1 rounded-lg bg-[#0d1c2e] border border-amber-500/30 text-amber-300 font-bold">
-                              {bot.customerCoins} Coins
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Technical & Activity Grid */}
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono">
-                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                          <span className="text-[10px] text-slate-500 block">UPTIME / LAST ACTIVE</span>
-                          <span className="font-bold text-emerald-300">
-                            {isOnline ? formatUptimeLabel(bot.uptimeSeconds) : formatLastActiveLabel(bot.lastActive)}
-                          </span>
-                        </div>
-
-                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                          <span className="text-[10px] text-slate-500 block">MESSAGES / COMMANDS</span>
-                          <span className="font-bold text-cyan-300">
-                            {bot.totalMessagesReceived} <span className="text-slate-500">/</span>{' '}
-                            <span className="text-purple-300">{bot.totalCommandsExecuted}</span>
-                          </span>
-                        </div>
-
-                        {bot.singleReplyInfo ? (
-                          <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                            <span className="text-[10px] text-slate-500 block">SINGLE AUTO-REPLY</span>
-                            <span className="font-bold text-pink-300">
-                              {bot.singleReplyInfo.uniqueCustomersCount} numbers ·{' '}
-                              {bot.singleReplyInfo.replyMode === 'once'
-                                ? '1x Once'
-                                : `${bot.singleReplyInfo.cooldownMinutes}m`}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                            <span className="text-[10px] text-slate-500 block">AUTO-REPLIES / AI</span>
-                            <span className="font-bold text-amber-300">
-                              {bot.autoRepliesSentCount || 0} replies · {bot.totalAiQueries || 0} AI
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740]">
-                          <span className="text-[10px] text-slate-500 block">OWNER NUMBER</span>
-                          <span className="font-bold text-white truncate block">{bot.ownerNumber || 'Default Admin'}</span>
-                        </div>
-
-                        <div className="p-2.5 rounded-xl bg-[#0c1827] border border-[#162740] col-span-2">
-                          <span className="text-[10px] text-slate-500 block">SESSION ID</span>
-                          <span className="font-bold text-slate-300 truncate block">{bot.sessionId}</span>
-                        </div>
-                      </div>
-
-                      {/* Footer Actions */}
-                      <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                        {waClean && (
-                          <a
-                            href={`https://wa.me/${waClean}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex-1 min-w-[140px] py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold font-mono flex items-center justify-center gap-1.5 transition-all"
-                          >
-                            <span>Open in WhatsApp</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-
-                        {!isOnline && bot.isRegistered && (
-                          <button
-                            type="button"
-                            disabled={reconnectingSessionId === bot.sessionId}
-                            onClick={async () => {
-                              soundFX.playClick();
-                              setReconnectingSessionId(bot.sessionId);
-                              try {
-                                const res = await fetch('/api/admin/paired-bots/reconnect', {
-                                  method: 'POST',
-                                  headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
-                                  body: JSON.stringify({ sessionId: bot.sessionId }),
-                                });
-                                const d = await res.json();
-                                if (d.success) {
-                                  addToast(`Reconnect started for ${formattedPhone}`, 'success');
-                                  setTimeout(() => refreshLivePairedBots(), 1500);
-                                } else {
-                                  addToast(d.message || 'Reconnect failed', 'error');
-                                }
-                              } catch {
-                                addToast('Failed to contact server', 'error');
-                              } finally {
-                                setReconnectingSessionId(null);
-                              }
-                            }}
-                            className="py-2 px-3 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                          >
-                            <RefreshCw className={`w-3.5 h-3.5 ${reconnectingSessionId === bot.sessionId ? 'animate-spin' : ''}`} />
-                            <span>{reconnectingSessionId === bot.sessionId ? 'Connecting...' : 'Reconnect'}</span>
-                          </button>
-                        )}
-
-                        {confirmUnlinkSessionId === bot.sessionId ? (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={unlinkingSessionId === bot.sessionId}
-                              onClick={async () => {
-                                soundFX.playClick();
-                                setUnlinkingSessionId(bot.sessionId);
-                                try {
-                                  const res = await fetch('/api/admin/paired-bots/unlink', {
-                                    method: 'POST',
-                                    headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
-                                    body: JSON.stringify({ sessionId: bot.sessionId }),
-                                  });
-                                  const d = await res.json();
-                                  if (d.success) {
-                                    addToast(`Unlinked bot session: ${bot.sessionId}`, 'success');
-                                    setConfirmUnlinkSessionId(null);
-                                    fetchAdminData();
-                                  } else {
-                                    addToast(d.message || 'Failed to unlink session', 'error');
-                                  }
-                                } catch {
-                                  addToast('Failed to contact server', 'error');
-                                } finally {
-                                  setUnlinkingSessionId(null);
-                                }
-                              }}
-                              className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold cursor-pointer disabled:opacity-50"
-                            >
-                              {unlinkingSessionId === bot.sessionId ? 'Unlinking...' : 'Confirm Unlink'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmUnlinkSessionId(null)}
-                              className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundFX.playClick();
-                              setConfirmUnlinkSessionId(bot.sessionId);
-                            }}
-                            className="py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-mono font-bold flex items-center gap-1 cursor-pointer"
-                            title="Unlink WhatsApp Session"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Unlink Bot</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* TAB 2: CUSTOMERS */}
-      {activeTab === 'customers' && (
-        <div className="space-y-4">
-          {/* Search bar */}
-          <div className="flex items-center gap-2 bg-[#09121e] border border-[#162740] rounded-2xl px-4 py-2.5 text-xs text-white">
-            <Search className="w-4 h-4 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search customers by Email, Name, or Customer ID..."
-              className="bg-transparent flex-1 focus:outline-none placeholder-slate-500 text-white font-mono"
-            />
-          </div>
-
-          {/* Customer Table */}
-          <div className="rounded-3xl bg-[#081220] border border-[#15273f] overflow-hidden shadow-xl">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#0e1c2d] text-slate-400 font-mono border-b border-[#162740]">
-                  <tr>
-                    <th className="p-3.5">Customer</th>
-                    <th className="p-3.5">Plan Tier</th>
-                    <th className="p-3.5">Coins Balance</th>
-                    <th className="p-3.5">Status</th>
-                    <th className="p-3.5">Joined</th>
-                    <th className="p-3.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#122238] text-slate-300">
-                  {filteredCustomers.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="p-8 text-center text-slate-500 font-mono">
-                        No customers found matching "{searchQuery}"
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredCustomers.map((c, idx) => (
-                      <tr key={`cust-row-${c.id}-${idx}`} className="hover:bg-[#0c1827] transition-colors">
-                        <td className="p-3.5">
-                          <div className="font-bold text-white">{c.username}</div>
-                          <div className="text-[11px] text-slate-400 font-mono">{c.email}</div>
-                          {c.adminNote && (
-                            <div className="text-[10px] text-amber-300 italic mt-0.5">Note: {c.adminNote}</div>
-                          )}
-                        </td>
-                        <td className="p-3.5">
-                          <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase ${
-                            c.plan === 'business'
-                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-                              : c.plan === 'pro'
-                              ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
-                              : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                          }`}>
-                            {c.plan}
-                          </span>
-                        </td>
-                        <td className="p-3.5 font-mono font-bold text-amber-400">
-                          {c.coins} coins
-                        </td>
-                        <td className="p-3.5">
-                          {c.isSuspended ? (
-                            <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 font-mono text-[10px] font-bold">
-                              SUSPENDED
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono text-[10px] font-bold">
-                              ACTIVE
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3.5 font-mono text-[11px] text-slate-400">
-                          {new Date(c.createdAt).toLocaleDateString()}
-                        </td>
-                        <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
-                          {/* Add / Deduct Coins */}
-                          <button
-                            onClick={() => {
-                              soundFX.playClick();
-                              setTargetCustomer(c);
-                              setCoinAction('ADD');
-                              setCoinModalOpen(true);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-[10px] border border-amber-500/40"
-                          >
-                            +/- Coins
-                          </button>
-
-                          {/* Suspend Toggle */}
-                          <button
-                            onClick={() => handleToggleSuspend(c)}
-                            className={`p-1.5 rounded-lg border transition-colors ${
-                              c.isSuspended
-                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                            }`}
-                            title={c.isSuspended ? 'Unsuspend' : 'Suspend'}
-                          >
-                            {c.isSuspended ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
-                          </button>
-
-                          {/* Delete */}
-                          <button
-                            onClick={() => handleDeleteCustomer(c)}
-                            className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-500/40"
-                            title="Delete Account"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => switchTab('notifications')}
+                  className="relative px-3 py-2 rounded-xl border border-white/10 bg-[#091224] hover:border-purple-400/40 text-slate-300 hover:text-white text-xs font-mono inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5 text-purple-300" />
+                  <span className="hidden sm:inline">Alerts</span>
+                  {unreadNotifCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[10px] tabular-nums">
+                      {unreadNotifCount}
+                    </span>
                   )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+                </button>
 
-      {/* TAB 3: WALLET & MANUAL COINS */}
-      {activeTab === 'wallet' && (
-        <div className="space-y-4">
-          <div className="p-5 rounded-3xl bg-[#081220] border border-[#15273f] space-y-3">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Coins className="w-5 h-5 text-amber-400" />
-              <span>Manual Coin Grant & Deduct Hub</span>
-            </h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Master Admin has full authority to directly credit or debit coins from customer balances. 
-              All coin modifications are recorded into the immutable Audit Log.
-            </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playClick();
+                    void fetchAdminData();
+                  }}
+                  disabled={isLoading}
+                  className="px-3.5 py-2 rounded-xl border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-xs font-mono font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                  <span>{isLoading ? 'Syncing...' : 'Refresh'}</span>
+                </button>
+              </div>
+            </header>
 
-            <div className="pt-2">
-              <button
-                onClick={() => {
-                  soundFX.playClick();
-                  setTargetCustomer(customers[0] || null);
+            {/* View Router */}
+            {activeTab === 'overview' && (
+              <AdminOverviewView
+                stats={stats}
+                subOverview={subOverview}
+                pairedBots={pairedBots}
+                pairedBotsSummary={pairedBotsSummary}
+                notifications={adminNotifications}
+                totalCustomersCount={customers.length}
+                onNavigate={switchTab}
+              />
+            )}
+
+            {activeTab === 'bots' && (
+              <AdminBotsView
+                pairedBots={pairedBots}
+                pairedBotsSummary={pairedBotsSummary}
+                lastPairedSyncAt={lastPairedSyncAt}
+                onRefresh={refreshLiveBotsOnly}
+                onRefreshAll={fetchAdminData}
+                addToast={addToast}
+              />
+            )}
+
+            {activeTab === 'channel-boost' && (
+              <AdminChannelBoostView addToast={addToast} />
+            )}
+
+            {activeTab === 'users' && (
+              <AdminUsersView
+                customers={customers}
+                subscriptions={subOverview?.subscriptions || []}
+                paymentRequests={subOverview?.requests || []}
+                purchaseRequests={purchases}
+                onToggleSuspend={handleToggleSuspend}
+                onDeleteCustomer={handleDeleteCustomer}
+                onOpenCoinsModal={(c) => {
+                  setTargetCustomer(c);
                   setCoinAction('ADD');
                   setCoinModalOpen(true);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs uppercase tracking-wide shadow-md"
-              >
-                + Open Manual Coin Adjustment Dialog
-              </button>
-            </div>
-          </div>
+                onViewReceipt={handleViewReceipt}
+                onRefreshAll={fetchAdminData}
+                addToast={addToast}
+              />
+            )}
 
-          {/* Customer Balances Quick List */}
-          <div className="rounded-3xl bg-[#081220] border border-[#15273f] p-4 space-y-3">
-            <h4 className="text-xs font-mono font-bold text-slate-400 uppercase">Customer Coin Directory</h4>
-            <div className="divide-y divide-[#15273f]">
-              {customers.map((c, idx) => (
-                <div key={`cust-dir-${c.id}-${idx}`} className="py-2.5 flex items-center justify-between text-xs">
+            {activeTab === 'payments' && (
+              <AdminPaymentsView
+                requests={subOverview?.requests || []}
+                legacyPurchases={purchases}
+                reviewingSubId={reviewingSubId}
+                fulfillingId={fulfillingId}
+                onApprovePayment={(r) => handleReviewSubscriptionRequest(r, 'APPROVE')}
+                onRejectPayment={(r, reason) => handleReviewSubscriptionRequest(r, 'REJECT', reason)}
+                onViewReceipt={handleViewReceipt}
+                onFulfillLegacy={handleFulfillPurchase}
+              />
+            )}
+
+            {activeTab === 'pro-subs' && (
+              <AdminSubscriptionsView
+                tier="pro"
+                subscriptions={subOverview?.subscriptions || []}
+                requests={subOverview?.requests || []}
+                onRefreshAll={async () => {
+                  await Promise.all([fetchAdminData(), refreshSubscription()]);
+                }}
+                addToast={addToast}
+              />
+            )}
+
+            {activeTab === 'business-subs' && (
+              <AdminSubscriptionsView
+                tier="business"
+                subscriptions={subOverview?.subscriptions || []}
+                requests={subOverview?.requests || []}
+                onRefreshAll={async () => {
+                  await Promise.all([fetchAdminData(), refreshSubscription()]);
+                }}
+                addToast={addToast}
+              />
+            )}
+
+            {activeTab === 'packages' && (
+              <AdminPackagesView
+                packages={subOverview?.packages || subOverview?.config?.packages || []}
+                proCoinPrice={proCoinPrice}
+                businessCoinPrice={businessCoinPrice}
+                onChangeProCoinPrice={setProCoinPrice}
+                onChangeBusinessCoinPrice={setBusinessCoinPrice}
+                onSaveCoinPricing={handleSaveSettings}
+                onRefreshAll={async () => {
+                  await Promise.all([fetchAdminData(), refreshSubscription()]);
+                }}
+                addToast={addToast}
+              />
+            )}
+
+            {activeTab === 'bank' && (
+              <AdminBankView
+                bankName={bankName}
+                accountName={accountName}
+                accountNumber={accountNumber}
+                branchName={branchName}
+                swiftOrCode={swiftOrCode}
+                bankInstructions={bankInstructions}
+                saving={savingBankConfig}
+                onChangeBankName={setBankName}
+                onChangeAccountName={setAccountName}
+                onChangeAccountNumber={setAccountNumber}
+                onChangeBranchName={setBranchName}
+                onChangeSwiftOrCode={setSwiftOrCode}
+                onChangeInstructions={setBankInstructions}
+                onSave={handleSaveBankConfig}
+              />
+            )}
+
+            {activeTab === 'analytics' && (
+              <AdminRevenueAnalyticsView
+                subOverview={subOverview}
+                onViewReceipt={handleViewReceipt}
+              />
+            )}
+
+            {activeTab === 'notifications' && (
+              <AdminNotificationsView
+                notifications={adminNotifications}
+                onMarkRead={handleMarkNotificationsRead}
+                onNavigate={switchTab}
+              />
+            )}
+
+            {activeTab === 'bot-studio' && (
+              <AdminBotStudio
+                adminEmail={user.email || 'epavenav@gmail.com'}
+                addToast={addToast}
+              />
+            )}
+
+            {activeTab === 'voice' && (
+              <VoiceAutoRepliesAdmin
+                userEmail={user.email}
+                addToast={addToast}
+                customers={customers}
+              />
+            )}
+
+            {activeTab === 'wallet' && (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-white/10 bg-[#060C18] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <span className="font-bold text-white">{c.username}</span>
-                    <span className="text-slate-400 font-mono ml-2">({c.email})</span>
+                    <h3 className="text-base font-bold text-white flex items-center gap-2">
+                      <Coins className="w-5 h-5 text-amber-400" />
+                      <span>Manual Coin Wallet Hub</span>
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Credit or debit customer coin balances with audit trail logging.
+                    </p>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono font-bold text-amber-400 text-sm">{c.coins} coins</span>
-                    <button
-                      onClick={() => {
-                        soundFX.playClick();
-                        setTargetCustomer(c);
-                        setCoinAction('ADD');
-                        setCoinModalOpen(true);
-                      }}
-                      className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 font-mono text-[10px] font-bold border border-cyan-500/40"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playClick();
+                      setTargetCustomer(customers[0] || null);
+                      setCoinAction('ADD');
+                      setCoinModalOpen(true);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs whitespace-nowrap self-start cursor-pointer"
+                  >
+                    + Adjust Customer Coins
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-[#060C18] p-4 divide-y divide-white/5">
+                  {customers.map((c, idx) => (
+                    <div
+                      key={`wallet-${c.id}-${idx}`}
+                      className="py-3 flex items-center justify-between gap-3 text-xs"
                     >
-                      Modify
-                    </button>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">{c.username}</div>
+                        <div className="text-[11px] font-mono text-slate-400 truncate">{c.email}</div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="font-mono font-bold text-amber-300 tabular-nums">
+                          {c.coins} coins
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playClick();
+                            setTargetCustomer(c);
+                            setCoinAction('ADD');
+                            setCoinModalOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 font-mono text-[11px] cursor-pointer"
+                        >
+                          Modify
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'site-design' && (
+              <AdminSiteDesignStudio
+                adminEmail={user.email || 'epavenav@gmail.com'}
+                addToast={addToast}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <form
+                onSubmit={handleSaveSettings}
+                className="rounded-2xl border border-white/10 bg-[#060C18] p-5 sm:p-6 space-y-4 max-w-3xl"
+              >
+                <div className="border-b border-white/10 pb-3">
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <SettingsIcon className="w-5 h-5 text-[#00F0FF]" />
+                    <span>Platform &amp; Admin Contact Settings</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Configure brand title, WhatsApp support routing, and backend security policies.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Brand / Platform Name</label>
+                    <input
+                      type="text"
+                      value={storeName}
+                      onChange={(e) => setStoreName(e.target.value)}
+                      className="w-full rounded-xl bg-[#091224] border border-white/10 px-3.5 py-2.5 text-white focus:outline-none focus:border-cyan-400"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">
+                      Admin WhatsApp Contact Number
+                    </label>
+                    <input
+                      type="text"
+                      value={adminWhatsapp}
+                      onChange={(e) => setAdminWhatsapp(e.target.value)}
+                      className="w-full rounded-xl bg-[#091224] border border-white/10 px-3.5 py-2.5 font-mono text-white focus:outline-none focus:border-cyan-400"
+                    />
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* TAB 4: PURCHASES APPROVAL CENTER */}
-      {activeTab === 'purchases' && (
-        <div className="space-y-4">
-          {/* Status Filter */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {['ALL', 'PENDING', 'FULFILLED', 'REJECTED'].map((st) => (
-              <button
-                key={st}
-                onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all ${
-                  statusFilter === st
-                    ? 'bg-cyan-500 text-slate-950'
-                    : 'bg-[#09121e] text-slate-400 border border-[#17273d]'
-                }`}
-              >
-                {st}
-              </button>
-            ))}
-          </div>
-
-          {/* Requests Cards */}
-          <div className="space-y-3">
-            {filteredPurchases.length === 0 ? (
-              <div className="p-12 text-center text-xs text-slate-500 font-mono rounded-3xl bg-[#081220] border border-[#15273f]">
-                No purchase requests in status "{statusFilter}".
-              </div>
-            ) : (
-              filteredPurchases.map((req) => (
-                <div
-                  key={req.id}
-                  className={`p-4 sm:p-5 rounded-2xl border transition-all ${
-                    req.status === 'PENDING'
-                      ? 'bg-gradient-to-br from-cyan-950/30 to-[#0e1c2d] border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.15)]'
-                      : req.status === 'FULFILLED'
-                      ? 'bg-[#091422] border-emerald-500/40'
-                      : 'bg-[#09121e] border-[#182a40]'
-                  } space-y-3`}
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-[#00F0FF] hover:bg-cyan-300 text-slate-950 font-bold text-xs cursor-pointer"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#14263e] pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-white text-base">{req.itemName}</span>
-                        <span className={`px-2 py-0.5 rounded-full font-mono text-[9px] font-bold uppercase ${
-                          req.status === 'PENDING'
-                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
-                            : req.status === 'FULFILLED'
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                            : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                        }`}>
-                          {req.status}
-                        </span>
+                  Save Platform Settings
+                </button>
+              </form>
+            )}
+
+            {activeTab === 'audit' && (
+              <div className="rounded-2xl border border-white/10 bg-[#060C18] p-5 space-y-4">
+                <div className="border-b border-white/10 pb-3">
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-[#00F0FF]" />
+                    <span>Admin Activity &amp; Security Audit Log</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Immutable server log of payment approvals, rejections, package edits, user blocks, and bot actions.
+                  </p>
+                </div>
+
+                <div className="space-y-2 max-h-[65vh] overflow-y-auto pr-1">
+                  {auditLogs.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500 font-mono">
+                      No audit events recorded yet.
+                    </div>
+                  ) : (
+                    auditLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="rounded-xl border border-white/10 bg-[#091224] p-3.5 text-xs font-mono space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-cyan-300 font-bold">{log.action}</span>
+                          <span className="text-slate-500 text-[11px]">
+                            {new Date(log.timestamp).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="text-slate-200 leading-relaxed">{log.details}</div>
+                        <div className="text-[11px] text-slate-400">Admin: {log.adminEmail}</div>
                       </div>
-                      <div className="text-xs text-slate-400 font-mono mt-0.5">
-                        Ref: <strong className="text-cyan-300">{req.referenceId}</strong> · Submitted: {new Date(req.createdAt).toLocaleString()}
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <div className="text-lg font-mono font-black text-amber-400">{req.priceFormatted}</div>
-                      {req.coinAmount && (
-                        <div className="text-[11px] text-slate-400 font-mono">+{req.coinAmount} Coins grant</div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300">
-                    <div>
-                      <span className="text-slate-400 block mb-0.5">Customer Details:</span>
-                      <span className="font-bold text-white">{req.customerName}</span> ({req.customerEmail})
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block mb-0.5">Direct WhatsApp Link:</span>
-                      <a
-                        href={`https://wa.me/?text=${encodeURIComponent(`Hi ${req.customerName}, YASHI HALLS admin here regarding purchase Ref: ${req.referenceId}`)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-cyan-400 hover:underline flex items-center gap-1"
-                      >
-                        <span>Chat on WhatsApp</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  </div>
-
-                  {/* Actions if Pending */}
-                  {req.status === 'PENDING' && (
-                    <div className="pt-2 flex items-center gap-2">
-                      <button
-                        disabled={fulfillingId === req.id}
-                        onClick={() => handleFulfillPurchase(req, 'APPROVE')}
-                        className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.3)] disabled:opacity-50"
-                      >
-                        {fulfillingId === req.id ? (
-                          <>
-                            <RefreshCw className="w-4 h-4 animate-spin text-slate-950" />
-                            <span>PROCESSING...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Check className="w-4 h-4 stroke-[3]" />
-                            <span>APPROVE & FULFILL NOW</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        disabled={fulfillingId === req.id}
-                        onClick={() => handleFulfillPurchase(req, 'REJECT')}
-                        className="py-2.5 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-xs uppercase disabled:opacity-50"
-                      >
-                        Reject
-                      </button>
-                    </div>
+                    ))
                   )}
                 </div>
-              ))
+              </div>
             )}
           </div>
         </div>
-      )}
-
-      {/* TAB 5: PLAN PRICING */}
-      {activeTab === 'plans' && (
-        <div className="space-y-4">
-          <form onSubmit={handleSaveSettings} className="p-5 rounded-3xl bg-[#081220] border border-[#15273f] space-y-4">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Tag className="w-5 h-5 text-cyan-400" />
-              <span>MINI / PRO / BUSINESS Coin Pricing Configuration</span>
-            </h3>
-            <p className="text-xs text-slate-400">
-              MINI plan remains permanently 0 coins (Free). Configure coin upgrade costs for PRO and BUSINESS tiers:
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <div className="p-4 rounded-2xl bg-[#0e1c2d] border border-emerald-500/40 space-y-2">
-                <span className="text-xs font-mono font-bold text-emerald-400">YASHI HALLS MINI</span>
-                <input
-                  type="text"
-                  value="0 Coins (Free)"
-                  disabled
-                  className="w-full bg-[#07111c] border border-[#162740] rounded-xl px-3 py-2 text-xs font-mono text-slate-400"
-                />
-                <span className="text-[10px] text-slate-500 block">Default tier for all new accounts</span>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#0e1c2d] border border-cyan-500/40 space-y-2">
-                <span className="text-xs font-mono font-bold text-cyan-400">YASHI HALLS PRO</span>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="1"
-                    value={proCoinPrice}
-                    onChange={(e) => setProCoinPrice(Number(e.target.value))}
-                    className="w-full bg-[#07111c] border border-cyan-500/50 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none"
-                  />
-                  <span className="text-xs font-mono text-slate-400">coins</span>
-                </div>
-                <span className="text-[10px] text-slate-400 block">5 Bot slots, unlimited quotas</span>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#0e1c2d] border border-amber-500/40 space-y-2">
-                <span className="text-xs font-mono font-bold text-amber-400">YASHI HALLS BUSINESS</span>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="1"
-                    value={businessCoinPrice}
-                    onChange={(e) => setBusinessCoinPrice(Number(e.target.value))}
-                    className="w-full bg-[#07111c] border border-amber-500/50 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none"
-                  />
-                  <span className="text-xs font-mono text-slate-400">coins</span>
-                </div>
-                <span className="text-[10px] text-slate-400 block">25 Bot slots, VIP Enterprise SLA</span>
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs uppercase tracking-wider"
-              >
-                Save Plan Prices
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* TAB 6: SETTINGS */}
-      {activeTab === 'settings' && (
-        <div className="space-y-4">
-          <form onSubmit={handleSaveSettings} className="p-5 rounded-3xl bg-[#081220] border border-[#15273f] space-y-4">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <SettingsIcon className="w-5 h-5 text-amber-400" />
-              <span>General Platform & WhatsApp Configuration</span>
-            </h3>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-300">Brand / Platform Name</label>
-                <input
-                  type="text"
-                  value={storeName}
-                  onChange={(e) => setStoreName(e.target.value)}
-                  className="w-full bg-[#0a1422] border border-[#17273d] rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-300">Admin WhatsApp Contact Number</label>
-                <input
-                  type="text"
-                  value={adminWhatsapp}
-                  onChange={(e) => setAdminWhatsapp(e.target.value)}
-                  placeholder="0740712934"
-                  className="w-full bg-[#0a1422] border border-[#17273d] rounded-xl px-3 py-2 text-xs font-mono text-white"
-                />
-                <span className="text-[10px] text-slate-400">Used by customer "Contact Admin to Purchase" button</span>
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs uppercase tracking-wider"
-              >
-                Update System Settings
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* TAB: VOICE AUTO-REPLIES */}
-      {activeTab === 'voice' && (
-        <VoiceAutoRepliesAdmin
-          userEmail={user.email}
-          addToast={addToast}
-          customers={customers}
-        />
-      )}
-
-      {/* TAB: WEBSITE DESIGN & CSS STUDIO */}
-      {activeTab === 'site-design' && (
-        <AdminSiteDesignStudio
-          adminEmail={user.email || 'sawrikasuraj759@gmail.com'}
-          addToast={addToast}
-        />
-      )}
-
-      {/* TAB: BOT ENGINE, BAILEYS & COMMAND STUDIO */}
-      {activeTab === 'bot-studio' && (
-        <AdminBotStudio
-          adminEmail={user.email || 'sawrikasuraj759@gmail.com'}
-          addToast={addToast}
-        />
-      )}
-
-      {/* TAB 7: AUDIT LOGS */}
-      {activeTab === 'audit' && (
-        <div className="space-y-4">
-          <div className="rounded-3xl bg-[#081220] border border-[#15273f] p-4 space-y-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <FileText className="w-4 h-4 text-cyan-400" />
-              <span>Immutable Admin Audit Trail</span>
-            </h3>
-            <p className="text-xs text-slate-400">
-              Every sensitive administrative action, coin grant, suspension, and purchase approval is logged below.
-            </p>
-
-            <div className="space-y-2 pt-2 max-h-96 overflow-y-auto pr-1">
-              {auditLogs.map((log) => (
-                <div key={log.id} className="p-3 rounded-xl bg-[#0c1827] border border-[#162740] text-xs font-mono space-y-1">
-                  <div className="flex items-center justify-between text-slate-400 text-[11px]">
-                    <span className="text-amber-400 font-bold">{log.action}</span>
-                    <span>{new Date(log.timestamp).toLocaleString()}</span>
-                  </div>
-                  <div className="text-white leading-relaxed">{log.details}</div>
-                  <div className="text-[10px] text-slate-500">By: {log.adminEmail}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-        </div>
       </div>
 
-      {/* MODAL: COIN ADD / DEDUCT */}
+      {/* Compact Mobile Bottom Quick Navigation (Inside Master Admin) */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-cyan-500/25 bg-[#040914]/95 backdrop-blur-md px-2 py-1.5 flex items-center justify-around">
+        {(
+          [
+            { id: 'overview', label: 'Overview', icon: Activity },
+            { id: 'bots', label: 'Bots', icon: Bot },
+            { id: 'payments', label: 'Payments', icon: CreditCard, badge: pendingPaymentsCount },
+            { id: 'users', label: 'Users', icon: Users },
+          ] as Array<{
+            id: MasterAdminTab;
+            label: string;
+            icon: React.FC<{ className?: string }>;
+            badge?: number;
+          }>
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => switchTab(item.id)}
+              className={`relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-mono whitespace-nowrap shrink-0 cursor-pointer ${
+                active ? 'text-[#00F0FF] font-bold' : 'text-slate-400'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{item.label}</span>
+              {typeof item.badge === 'number' && item.badge > 0 && (
+                <span className="absolute -top-0.5 right-1 px-1 rounded bg-amber-400 text-slate-950 font-bold text-[9px]">
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen(true)}
+          className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-mono text-purple-300 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Menu className="w-4 h-4" />
+          <span>More</span>
+        </button>
+      </nav>
+
+      {/* MODAL: COIN ADJUSTMENT */}
       <AnimatePresence>
         {coinModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
             <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 15 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 15 }}
-              className="w-full max-w-md rounded-3xl bg-[#081220] border-2 border-amber-500/50 p-5 sm:p-6 shadow-[0_0_40px_rgba(245,158,11,0.3)] space-y-4"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="w-full max-w-md rounded-2xl bg-[#060C18] border border-cyan-500/40 p-5 sm:p-6 space-y-4"
             >
-              <div className="flex items-center justify-between pb-3 border-b border-[#14263e]">
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Coins className="w-5 h-5 text-amber-400" />
+              <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-amber-400" />
                   <span>Manual Coin Adjustment</span>
                 </h3>
-                <button onClick={() => setCoinModalOpen(false)} className="text-slate-400 hover:text-white">
+                <button
+                  type="button"
+                  onClick={() => setCoinModalOpen(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <form onSubmit={handleModifyCoins} className="space-y-3.5">
+              <form onSubmit={handleModifyCoins} className="space-y-3.5 text-xs">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Target Customer</label>
+                  <label className="block text-slate-300 mb-1">Target Customer</label>
                   <select
                     value={targetCustomer?.id || ''}
                     onChange={(e) => {
                       const found = customers.find((c) => c.id === e.target.value);
                       if (found) setTargetCustomer(found);
                     }}
-                    className="w-full bg-[#0a1626] border border-[#172b45] rounded-xl px-3 py-2 text-xs text-white"
+                    className="w-full bg-[#091224] border border-white/10 rounded-xl px-3 py-2 text-white"
                   >
                     {customers.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.username} ({c.email}) — Balance: {c.coins} coins
+                        {c.username} ({c.email}) — {c.coins} coins
                       </option>
                     ))}
                   </select>
@@ -2642,22 +1273,21 @@ export const AdminPanelView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setCoinAction('ADD')}
-                    className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`py-2 rounded-xl font-bold cursor-pointer ${
                       coinAction === 'ADD'
-                        ? 'bg-emerald-500 text-slate-950 shadow-md'
-                        : 'bg-[#0a1626] text-slate-400 border border-[#172b45]'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-[#091224] text-slate-400 border border-white/10'
                     }`}
                   >
                     + ADD COINS
                   </button>
-
                   <button
                     type="button"
                     onClick={() => setCoinAction('DEDUCT')}
-                    className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`py-2 rounded-xl font-bold cursor-pointer ${
                       coinAction === 'DEDUCT'
-                        ? 'bg-rose-500 text-white shadow-md'
-                        : 'bg-[#0a1626] text-slate-400 border border-[#172b45]'
+                        ? 'bg-rose-500 text-white'
+                        : 'bg-[#091224] text-slate-400 border border-white/10'
                     }`}
                   >
                     - DEDUCT COINS
@@ -2665,25 +1295,24 @@ export const AdminPanelView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Coin Amount</label>
+                  <label className="block text-slate-300 mb-1">Amount</label>
                   <input
                     type="number"
                     min="1"
                     value={coinAmount}
                     onChange={(e) => setCoinAmount(Math.max(1, Number(e.target.value)))}
-                    className="w-full bg-[#0a1626] border border-[#172b45] rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none"
+                    className="w-full bg-[#091224] border border-white/10 rounded-xl px-3 py-2 font-mono text-white"
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Audit Reason</label>
+                  <label className="block text-slate-300 mb-1">Audit Reason</label>
                   <input
                     type="text"
                     value={coinReason}
                     onChange={(e) => setCoinReason(e.target.value)}
-                    placeholder="e.g. Manual bank deposit verified / Launch promo"
-                    className="w-full bg-[#0a1626] border border-[#172b45] rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                    className="w-full bg-[#091224] border border-white/10 rounded-xl px-3 py-2 text-white"
                     required
                   />
                 </div>
@@ -2692,14 +1321,14 @@ export const AdminPanelView: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isCoinSubmitting}
-                    className="flex-1 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs uppercase tracking-wider"
+                    className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold uppercase cursor-pointer"
                   >
-                    {isCoinSubmitting ? 'Updating Balance...' : `CONFIRM ${coinAction} ${coinAmount} COINS`}
+                    {isCoinSubmitting ? 'Updating...' : `Confirm ${coinAction} ${coinAmount}`}
                   </button>
                   <button
                     type="button"
                     onClick={() => setCoinModalOpen(false)}
-                    className="py-3 px-4 rounded-xl bg-[#0b1626] text-slate-400 text-xs font-semibold"
+                    className="py-2.5 px-4 rounded-xl bg-white/10 text-slate-300 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -2713,7 +1342,7 @@ export const AdminPanelView: React.FC = () => {
       {/* AUTHENTICATED RECEIPT PREVIEW MODAL */}
       {viewingSubReq && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-cyan-500/35 bg-[#081220] p-5 space-y-4">
+          <div className="w-full max-w-lg rounded-2xl border border-cyan-500/35 bg-[#060C18] p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
                 <h4 className="text-sm font-bold text-white">
@@ -2758,12 +1387,12 @@ export const AdminPanelView: React.FC = () => {
                   }}
                   className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
                 >
-                  Approve &amp; Activate 30 Days
+                  Approve &amp; Activate ({viewingSubReq.durationDays || 30} Days)
                 </button>
                 <button
                   type="button"
                   onClick={closeReceiptModal}
-                  className="py-2.5 px-4 rounded-xl bg-[#0e1c2d] text-slate-300 text-xs font-semibold cursor-pointer"
+                  className="py-2.5 px-4 rounded-xl bg-white/10 text-slate-300 text-xs font-semibold cursor-pointer"
                 >
                   Close
                 </button>

@@ -75,12 +75,28 @@ export interface SubscriptionNotificationItem {
   read: boolean;
 }
 
+export interface AdminPackageItem {
+  id: string;
+  tier: SubscriptionPlanId;
+  name: string;
+  priceLkr: number;
+  durationDays: number;
+  durationLabel: string;
+  slots: number;
+  tagline: string;
+  enabled: boolean;
+  features: string[];
+  isSystem: boolean;
+}
+
 interface SubscriptionsDbSchema {
   bankDetails: BankDetailsConfig;
   packagePricesLkr: PackagePricesLkr;
+  packagesCatalog: AdminPackageItem[];
   subscriptions: Record<string, UserSubscriptionRecord>;
   paymentRequests: ManualPaymentRequest[];
   notifications: SubscriptionNotificationItem[];
+  readAdminNotificationIds: string[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -106,13 +122,59 @@ const DEFAULT_PRICES: PackagePricesLkr = {
   business: 1000,
 };
 
+function buildDefaultPackagesCatalog(prices: PackagePricesLkr): AdminPackageItem[] {
+  return [
+    {
+      id: 'mini',
+      tier: 'mini',
+      name: 'MINI',
+      priceLkr: 0,
+      durationDays: 0,
+      durationLabel: 'Free Forever',
+      slots: 1,
+      tagline: 'Starter dashboard & essential WhatsApp bot controls',
+      enabled: true,
+      features: ['1 WhatsApp Bot Slot', '50 Media & 100 AI Requests / Day', 'Standard Bot Studio'],
+      isSystem: true,
+    },
+    {
+      id: 'pro',
+      tier: 'pro',
+      name: 'PRO',
+      priceLkr: prices.pro,
+      durationDays: 30,
+      durationLabel: '30 Days',
+      slots: 5,
+      tagline: 'Futuristic neon cyan & purple workspace with full automation',
+      enabled: true,
+      features: ['5 Bot Slots', '1,000 Media & 5,000 AI / Day', 'Anti-Link & Anti-Spam Guard', 'Call Auto-Reply & Voice'],
+      isSystem: true,
+    },
+    {
+      id: 'business',
+      tier: 'business',
+      name: 'BUSINESS',
+      priceLkr: prices.business,
+      durationDays: 30,
+      durationLabel: '30 Days',
+      slots: 25,
+      tagline: 'Executive luxury black & gold management hub, Store, Pay APK & Glory Bot',
+      enabled: true,
+      features: ['25 Bot Slots', 'Unlimited Media & AI Quotas', 'Business Store & YASHI Pay APK', 'FFGlory Auto Orders'],
+      isSystem: true,
+    },
+  ];
+}
+
 function createEmptyDb(): SubscriptionsDbSchema {
   return {
     bankDetails: { ...DEFAULT_BANK_DETAILS },
     packagePricesLkr: { ...DEFAULT_PRICES },
+    packagesCatalog: buildDefaultPackagesCatalog(DEFAULT_PRICES),
     subscriptions: {},
     paymentRequests: [],
     notifications: [],
+    readAdminNotificationIds: [],
   };
 }
 
@@ -265,18 +327,42 @@ class SubscriptionService {
           parsedBank.accountNumber === '0000000000' ||
           parsedBank.bankName === 'Commercial Bank of Ceylon' ||
           parsedBank.accountName === 'YASHI HALLS Cloud Holdings';
+        const parsedPrices: PackagePricesLkr = {
+          mini: 0,
+          pro: Number(parsed?.packagePricesLkr?.pro) > 0 ? Number(parsed.packagePricesLkr.pro) : 500,
+          business: Number(parsed?.packagePricesLkr?.business) > 0 ? Number(parsed.packagePricesLkr.business) : 1000,
+        };
+        const defaultCatalog = buildDefaultPackagesCatalog(parsedPrices);
+        const existingCatalog = Array.isArray(parsed.packagesCatalog) ? parsed.packagesCatalog : [];
+        const mergedCatalog: AdminPackageItem[] =
+          existingCatalog.length > 0
+            ? existingCatalog.map((item: any) => ({
+                id: String(item.id || '').trim() || 'pro',
+                tier: item.tier === 'business' || item.tier === 'mini' ? item.tier : item.id === 'business' ? 'business' : item.id === 'mini' ? 'mini' : 'pro',
+                name: String(item.name || item.id || 'PRO'),
+                priceLkr: item.id === 'mini' ? 0 : Math.max(0, Number(item.priceLkr) || parsedPrices[item.tier === 'business' ? 'business' : 'pro'] || 500),
+                durationDays: item.id === 'mini' ? 0 : Math.max(1, Number(item.durationDays) || 30),
+                durationLabel: String(item.durationLabel || (item.id === 'mini' ? 'Free Forever' : `${Number(item.durationDays) || 30} Days`)),
+                slots: Math.max(1, Number(item.slots) || 1),
+                tagline: String(item.tagline || ''),
+                enabled: item.enabled !== false,
+                features: Array.isArray(item.features) ? item.features.map(String) : [],
+                isSystem: Boolean(item.isSystem || item.id === 'mini' || item.id === 'pro' || item.id === 'business'),
+              }))
+            : defaultCatalog;
+
         return {
           bankDetails: isLegacyPlaceholder
             ? { ...DEFAULT_BANK_DETAILS }
             : { ...DEFAULT_BANK_DETAILS, ...parsedBank },
-          packagePricesLkr: {
-            mini: 0,
-            pro: Number(parsed?.packagePricesLkr?.pro) > 0 ? Number(parsed.packagePricesLkr.pro) : 500,
-            business: Number(parsed?.packagePricesLkr?.business) > 0 ? Number(parsed.packagePricesLkr.business) : 1000,
-          },
+          packagePricesLkr: parsedPrices,
+          packagesCatalog: mergedCatalog,
           subscriptions: parsed.subscriptions || {},
           paymentRequests: Array.isArray(parsed.paymentRequests) ? parsed.paymentRequests : [],
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+          readAdminNotificationIds: Array.isArray(parsed.readAdminNotificationIds)
+            ? parsed.readAdminNotificationIds.map(String)
+            : [],
         };
       }
     } catch (err) {
@@ -636,36 +722,151 @@ class SubscriptionService {
     };
   }
 
-  public getPublicBillingConfig() {
+  public getPublicBillingConfig(includeBankDetails = true) {
     return {
-      bankDetails: { ...this.db.bankDetails },
+      bankDetails: includeBankDetails ? { ...this.db.bankDetails } : null,
       packagePricesLkr: { ...this.db.packagePricesLkr },
-      packages: [
-        {
-          id: 'mini' as const,
-          name: 'MINI',
-          priceLkr: 0,
-          durationLabel: 'Free Forever',
-          slots: 1,
-          tagline: 'Starter dashboard & essential WhatsApp bot controls',
-        },
-        {
-          id: 'pro' as const,
-          name: 'PRO',
-          priceLkr: this.db.packagePricesLkr.pro,
-          durationLabel: '30 Days',
-          slots: 5,
-          tagline: 'Futuristic neon cyan & purple workspace with full automation',
-        },
-        {
-          id: 'business' as const,
-          name: 'BUSINESS',
-          priceLkr: this.db.packagePricesLkr.business,
-          durationLabel: '30 Days',
-          slots: 25,
-          tagline: 'Executive luxury black & gold management hub, Store, Pay APK & Glory Bot',
-        },
-      ],
+      packages: (this.db.packagesCatalog || buildDefaultPackagesCatalog(this.db.packagePricesLkr)).map((p) => ({
+        ...p,
+      })),
+    };
+  }
+
+  public getPackagesCatalog(): AdminPackageItem[] {
+    return (this.db.packagesCatalog || buildDefaultPackagesCatalog(this.db.packagePricesLkr)).map((p) => ({
+      ...p,
+    }));
+  }
+
+  public upsertPackage(
+    input: {
+      id?: string;
+      tier?: SubscriptionPlanId;
+      name: string;
+      priceLkr: number;
+      durationDays: number;
+      slots?: number;
+      tagline?: string;
+      enabled?: boolean;
+      features?: string[];
+    },
+    adminEmail: string
+  ): { success: boolean; message: string; package?: AdminPackageItem; packages?: AdminPackageItem[] } {
+    const cleanName = String(input.name || '').trim().slice(0, 60);
+    if (!cleanName) {
+      return { success: false, message: 'Package name is required.' };
+    }
+
+    const existingId = String(input.id || '').trim().toLowerCase();
+    const isSystemPkg = existingId === 'mini' || existingId === 'pro' || existingId === 'business';
+    const rawTier =
+      existingId === 'mini'
+        ? 'mini'
+        : existingId === 'business'
+        ? 'business'
+        : existingId === 'pro'
+        ? 'pro'
+        : input.tier === 'business'
+        ? 'business'
+        : input.tier === 'mini'
+        ? 'mini'
+        : 'pro';
+
+    const priceLkr = rawTier === 'mini' && existingId === 'mini' ? 0 : Math.max(0, Math.round(Number(input.priceLkr) || 0));
+    if (rawTier !== 'mini' && priceLkr <= 0) {
+      return { success: false, message: 'Paid package price (LKR) must be greater than 0.' };
+    }
+
+    const durationDays =
+      existingId === 'mini'
+        ? 0
+        : Math.max(1, Math.min(3650, Math.round(Number(input.durationDays) || 30)));
+    const slots = Math.max(1, Math.min(500, Math.round(Number(input.slots) || (rawTier === 'business' ? 25 : rawTier === 'pro' ? 5 : 1))));
+    const tagline = String(input.tagline || '').trim().slice(0, 200) || `${cleanName} automated workspace`;
+    const features = Array.isArray(input.features)
+      ? input.features.map((f) => String(f || '').trim()).filter(Boolean).slice(0, 12)
+      : [];
+
+    const pkgId = existingId || `pkg_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24)}_${crypto.randomBytes(2).toString('hex')}`;
+    const durationLabel = durationDays === 0 ? 'Free Forever' : `${durationDays} ${durationDays === 1 ? 'Day' : 'Days'}`;
+
+    const item: AdminPackageItem = {
+      id: pkgId,
+      tier: rawTier,
+      name: cleanName,
+      priceLkr,
+      durationDays,
+      durationLabel,
+      slots,
+      tagline,
+      enabled: input.enabled !== false,
+      features,
+      isSystem: isSystemPkg,
+    };
+
+    const idx = this.db.packagesCatalog.findIndex((p) => p.id === pkgId);
+    if (idx >= 0) {
+      this.db.packagesCatalog[idx] = {
+        ...this.db.packagesCatalog[idx],
+        ...item,
+        features: features.length > 0 ? features : this.db.packagesCatalog[idx].features,
+      };
+    } else {
+      this.db.packagesCatalog.push(item);
+    }
+
+    if (pkgId === 'pro') {
+      this.db.packagePricesLkr.pro = priceLkr;
+    } else if (pkgId === 'business') {
+      this.db.packagePricesLkr.business = priceLkr;
+    }
+
+    try {
+      adminStore.addAuditLog(
+        adminEmail,
+        idx >= 0 ? 'ADMIN_UPDATE_PACKAGE' : 'ADMIN_CREATE_PACKAGE',
+        `${idx >= 0 ? 'Updated' : 'Created'} package "${cleanName}" (${pkgId}) — LKR ${priceLkr} / ${durationDays}d (${item.enabled ? 'ENABLED' : 'DISABLED'})`,
+        pkgId
+      );
+    } catch {}
+
+    this.saveDb();
+    return {
+      success: true,
+      message: `Package "${cleanName}" saved successfully.`,
+      package: this.db.packagesCatalog.find((p) => p.id === pkgId),
+      packages: this.getPackagesCatalog(),
+    };
+  }
+
+  public togglePackageEnabled(
+    packageId: string,
+    enabled: boolean,
+    adminEmail: string
+  ): { success: boolean; message: string; package?: AdminPackageItem; packages?: AdminPackageItem[] } {
+    const cleanId = String(packageId || '').trim().toLowerCase();
+    const target = this.db.packagesCatalog.find((p) => p.id.toLowerCase() === cleanId);
+    if (!target) {
+      return { success: false, message: 'Package not found.' };
+    }
+    if (target.id === 'mini' && !enabled) {
+      return { success: false, message: 'Default free MINI package cannot be disabled.' };
+    }
+    target.enabled = Boolean(enabled);
+    try {
+      adminStore.addAuditLog(
+        adminEmail,
+        'ADMIN_TOGGLE_PACKAGE',
+        `${enabled ? 'Enabled' : 'Disabled'} package "${target.name}" (${target.id})`,
+        target.id
+      );
+    } catch {}
+    this.saveDb();
+    return {
+      success: true,
+      message: `${target.name} ${enabled ? 'enabled' : 'disabled'}.`,
+      package: { ...target },
+      packages: this.getPackagesCatalog(),
     };
   }
 
@@ -756,14 +957,30 @@ class SubscriptionService {
     receiptBase64: string;
     notes?: string;
   }): { statusCode: number; success: boolean; message: string; request?: any } {
-    const pkg = String(params.packageId || '').trim().toLowerCase();
-    if (pkg !== 'pro' && pkg !== 'business') {
+    const rawPkg = String(params.packageId || '').trim().toLowerCase();
+    const catalogPkg = this.db.packagesCatalog.find((p) => p.id.toLowerCase() === rawPkg);
+    const resolvedTier: PaidPackageId | null =
+      rawPkg === 'pro' || catalogPkg?.tier === 'pro'
+        ? 'pro'
+        : rawPkg === 'business' || catalogPkg?.tier === 'business'
+        ? 'business'
+        : null;
+
+    if (!resolvedTier) {
       return {
         statusCode: 400,
         success: false,
-        message: 'Invalid package selected. Choose PRO or BUSINESS.',
+        message: 'Invalid package selected. Choose an active PRO or BUSINESS package.',
       };
     }
+    if (catalogPkg && catalogPkg.enabled === false) {
+      return {
+        statusCode: 400,
+        success: false,
+        message: `${catalogPkg.name} package is currently disabled by administrator.`,
+      };
+    }
+    const pkg = resolvedTier;
 
     const cleanEmail = normalizeEmail(params.email);
     if (!cleanEmail) {
@@ -872,18 +1089,25 @@ class SubscriptionService {
     }
     fs.writeFileSync(destPath, buffer);
 
-    // Server-authoritative LKR amount calculation
-    const expectedAmountLkr = Number(this.db.packagePricesLkr[pkg]);
+    // Server-authoritative LKR amount & duration calculation
+    const expectedAmountLkr =
+      catalogPkg && catalogPkg.priceLkr > 0
+        ? Number(catalogPkg.priceLkr)
+        : Number(this.db.packagePricesLkr[pkg]);
+    const packageDurationDays =
+      catalogPkg && catalogPkg.durationDays > 0 ? Number(catalogPkg.durationDays) : 30;
     const reqId = `subreq-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const orderRef = `YH-SUB-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-    const requestRecord: ManualPaymentRequest = {
+    const requestRecord: ManualPaymentRequest & { packageName?: string; durationDays?: number } = {
       id: reqId,
       orderRef,
       userId: rec.userId,
       customerEmail: cleanEmail,
       customerName: rec.username,
       packageId: pkg,
+      packageName: catalogPkg?.name || pkg.toUpperCase(),
+      durationDays: packageDurationDays,
       expectedAmountLkr,
       transactionReference: txRef,
       normalizedTransactionRef: normTxRef,
@@ -1018,7 +1242,12 @@ class SubscriptionService {
       currentExpMs > nowMs;
 
     const baseStartMs = isExtendingSameTier ? currentExpMs : nowMs;
-    const expiresAtIso = new Date(baseStartMs + THIRTY_DAYS_MS).toISOString();
+    const pkgCatalog = this.db.packagesCatalog.find((p) => p.id === req.packageId);
+    const reqDurationDays = Math.max(
+      1,
+      Number((req as any).durationDays || pkgCatalog?.durationDays || 30)
+    );
+    const expiresAtIso = new Date(baseStartMs + reqDurationDays * DAY_MS).toISOString();
 
     req.status = 'APPROVED';
     req.reviewedAt = nowIso;
@@ -1038,7 +1267,7 @@ class SubscriptionService {
     this.pushNotification({
       userId: rec.userId,
       email: rec.email,
-      title: `${req.packageId.toUpperCase()} Package Activated (30 Days)`,
+      title: `${req.packageId.toUpperCase()} Package Activated (${reqDurationDays} Days)`,
       message: `Admin verified payment ${req.orderRef} (Ref: ${req.transactionReference}). Your YASHI HALLS ${req.packageId.toUpperCase()} dashboard & features are active until ${new Date(expiresAtIso).toLocaleDateString()}.`,
       type: 'success',
     });
@@ -1052,7 +1281,7 @@ class SubscriptionService {
       adminStore.addAuditLog(
         params.adminEmail,
         'SUBSCRIPTION_PAYMENT_APPROVED',
-        `Approved ${req.orderRef} for ${rec.email} -> Activated ${req.packageId.toUpperCase()} until ${expiresAtIso} (LKR ${req.expectedAmountLkr})`,
+        `Approved ${req.orderRef} for ${rec.email} -> Activated ${req.packageId.toUpperCase()} (${reqDurationDays}d) until ${expiresAtIso} (LKR ${req.expectedAmountLkr})`,
         req.id
       );
     } catch {}
@@ -1063,7 +1292,7 @@ class SubscriptionService {
     return {
       statusCode: 200,
       success: true,
-      message: `Approved ${req.orderRef}. ${req.customerEmail} activated on ${req.packageId.toUpperCase()} for 30 days.`,
+      message: `Approved ${req.orderRef}. ${req.customerEmail} activated on ${req.packageId.toUpperCase()} for ${reqDurationDays} days.`,
       request: {
         ...req,
         receiptUrl: `/api/subscriptions/receipts/${encodeURIComponent(req.receiptFileName)}`,
@@ -1096,9 +1325,13 @@ class SubscriptionService {
       const bizVal = Number(params.packagePricesLkr.business);
       if (!Number.isNaN(proVal) && proVal >= 1 && proVal <= 1000000) {
         this.db.packagePricesLkr.pro = Math.round(proVal);
+        const proPkg = this.db.packagesCatalog.find((p) => p.id === 'pro');
+        if (proPkg) proPkg.priceLkr = Math.round(proVal);
       }
       if (!Number.isNaN(bizVal) && bizVal >= 1 && bizVal <= 1000000) {
         this.db.packagePricesLkr.business = Math.round(bizVal);
+        const bizPkg = this.db.packagesCatalog.find((p) => p.id === 'business');
+        if (bizPkg) bizPkg.priceLkr = Math.round(bizVal);
       }
       this.db.packagePricesLkr.mini = 0;
     }
@@ -1113,6 +1346,390 @@ class SubscriptionService {
 
     this.saveDb();
     return this.getPublicBillingConfig();
+  }
+
+  public computeRevenueAnalytics() {
+    const approved = this.db.paymentRequests.filter((r) => r.status === 'APPROVED');
+    const now = new Date();
+    const todayKey = now.toISOString().slice(0, 10);
+    const currentMonthKey = now.toISOString().slice(0, 7);
+    const weekAgoMs = Date.now() - 7 * DAY_MS;
+
+    const getEventIso = (r: ManualPaymentRequest) => r.reviewedAt || r.submittedAt;
+    const getEventMs = (r: ManualPaymentRequest) => {
+      const ts = Date.parse(getEventIso(r));
+      return Number.isNaN(ts) ? Date.now() : ts;
+    };
+
+    let proRevenueLkr = 0;
+    let businessRevenueLkr = 0;
+    let dailyTodayLkr = 0;
+    let weeklyTotalLkr = 0;
+    let monthlyTotalLkr = 0;
+
+    for (const r of approved) {
+      const amt = Number(r.expectedAmountLkr) || 0;
+      if (r.packageId === 'business') {
+        businessRevenueLkr += amt;
+      } else {
+        proRevenueLkr += amt;
+      }
+      const evIso = getEventIso(r);
+      const evMs = getEventMs(r);
+      if (evIso.slice(0, 10) === todayKey) {
+        dailyTodayLkr += amt;
+      }
+      if (evMs >= weekAgoMs) {
+        weeklyTotalLkr += amt;
+      }
+      if (evIso.slice(0, 7) === currentMonthKey) {
+        monthlyTotalLkr += amt;
+      }
+    }
+
+    // Last 14 days daily buckets
+    const dailyMap = new Map<string, { totalLkr: number; proLkr: number; businessLkr: number; count: number; label: string }>();
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(Date.now() - i * DAY_MS);
+      const key = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      dailyMap.set(key, { totalLkr: 0, proLkr: 0, businessLkr: 0, count: 0, label });
+    }
+    for (const r of approved) {
+      const key = getEventIso(r).slice(0, 10);
+      const bucket = dailyMap.get(key);
+      if (bucket) {
+        const amt = Number(r.expectedAmountLkr) || 0;
+        bucket.totalLkr += amt;
+        if (r.packageId === 'business') bucket.businessLkr += amt;
+        else bucket.proLkr += amt;
+        bucket.count += 1;
+      }
+    }
+    const dailySeries = Array.from(dailyMap.entries()).map(([dateKey, b]) => ({
+      dateKey,
+      ...b,
+    }));
+
+    // Last 8 weeks weekly buckets
+    const weeklySeries: Array<{ label: string; dateKey: string; totalLkr: number; proLkr: number; businessLkr: number; count: number }> = [];
+    for (let w = 7; w >= 0; w--) {
+      const endMs = Date.now() - w * 7 * DAY_MS;
+      const startMs = endMs - 7 * DAY_MS;
+      const startDate = new Date(startMs);
+      const label = `${startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+      const dateKey = startDate.toISOString().slice(0, 10);
+      let totalLkr = 0;
+      let proLkr = 0;
+      let businessLkr = 0;
+      let count = 0;
+      for (const r of approved) {
+        const ms = getEventMs(r);
+        if (ms > startMs && ms <= endMs) {
+          const amt = Number(r.expectedAmountLkr) || 0;
+          totalLkr += amt;
+          if (r.packageId === 'business') businessLkr += amt;
+          else proLkr += amt;
+          count += 1;
+        }
+      }
+      weeklySeries.push({ label, dateKey, totalLkr, proLkr, businessLkr, count });
+    }
+
+    // Last 12 months monthly buckets
+    const monthlyMap = new Map<string, { totalLkr: number; proLkr: number; businessLkr: number; count: number; label: string }>();
+    for (let m = 11; m >= 0; m--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+      monthlyMap.set(key, { totalLkr: 0, proLkr: 0, businessLkr: 0, count: 0, label });
+    }
+    for (const r of approved) {
+      const key = getEventIso(r).slice(0, 7);
+      const bucket = monthlyMap.get(key);
+      if (bucket) {
+        const amt = Number(r.expectedAmountLkr) || 0;
+        bucket.totalLkr += amt;
+        if (r.packageId === 'business') bucket.businessLkr += amt;
+        else bucket.proLkr += amt;
+        bucket.count += 1;
+      }
+    }
+    const monthlySeries = Array.from(monthlyMap.entries()).map(([dateKey, b]) => ({
+      dateKey,
+      ...b,
+    }));
+
+    return {
+      totalApprovedLkr: proRevenueLkr + businessRevenueLkr,
+      dailyTodayLkr,
+      weeklyTotalLkr,
+      monthlyTotalLkr,
+      proRevenueLkr,
+      businessRevenueLkr,
+      dailySeries,
+      weeklySeries,
+      monthlySeries,
+    };
+  }
+
+  public adminManageSubscription(
+    params: {
+      userIdOrEmail: string;
+      action: 'ACTIVATE' | 'EXTEND' | 'DOWNGRADE';
+      plan?: PaidPackageId;
+      days?: number;
+    },
+    adminEmail: string
+  ) {
+    if (params.action === 'DOWNGRADE') {
+      return this.adminForceExpireOrDowngrade(params.userIdOrEmail, adminEmail);
+    }
+
+    let rec = this.findRecord(params.userIdOrEmail, params.userIdOrEmail);
+    if (!rec) {
+      const cust = adminStore.getCustomer(params.userIdOrEmail);
+      if (cust) {
+        rec = this.ensureRecord(cust.id, cust.email, cust.username);
+      } else if (params.userIdOrEmail.includes('@')) {
+        rec = this.ensureRecord(params.userIdOrEmail, params.userIdOrEmail);
+      }
+    }
+    if (!rec) return null;
+
+    if (rec.email && isAuthorizedAdminEmail(rec.email)) {
+      return this.formatSubscriptionSummary(rec);
+    }
+
+    const targetPlan: PaidPackageId =
+      params.plan === 'business'
+        ? 'business'
+        : params.plan === 'pro'
+        ? 'pro'
+        : rec.plan === 'business'
+        ? 'business'
+        : 'pro';
+    const addDays = Math.max(1, Math.min(3650, Math.round(Number(params.days) || 30)));
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const currentExpMs = rec.expiresAt ? Date.parse(rec.expiresAt) : 0;
+    const canExtendFromExisting =
+      params.action === 'EXTEND' &&
+      rec.plan === targetPlan &&
+      rec.status === 'ACTIVE' &&
+      !Number.isNaN(currentExpMs) &&
+      currentExpMs > nowMs;
+
+    const baseStartMs = canExtendFromExisting ? currentExpMs : nowMs;
+    const nextExpIso = new Date(baseStartMs + addDays * DAY_MS).toISOString();
+
+    rec.plan = targetPlan;
+    rec.status = 'ACTIVE';
+    rec.activatedAt = canExtendFromExisting && rec.activatedAt ? rec.activatedAt : nowIso;
+    rec.expiresAt = nextExpIso;
+    rec.downgradedAt = null;
+    rec.paymentReference = rec.paymentReference || `ADMIN_${params.action}`;
+    rec.remindedMilestones = [];
+    rec.updatedAt = nowIso;
+
+    this.pushNotification({
+      userId: rec.userId,
+      email: rec.email,
+      title: `${targetPlan.toUpperCase()} Subscription ${params.action === 'EXTEND' ? 'Extended' : 'Activated'}`,
+      message: `An administrator granted ${addDays} days of ${targetPlan.toUpperCase()} access (valid until ${new Date(nextExpIso).toLocaleDateString()}).`,
+      type: 'success',
+    });
+
+    try {
+      const cust = adminStore.syncCustomer(rec.userId, rec.email, rec.username, targetPlan);
+      cust.plan = targetPlan;
+      cust.planActivatedAt = rec.activatedAt;
+      cust.planExpiresAt = nextExpIso;
+      adminStore.saveDatabase(adminStore.db);
+      adminStore.addAuditLog(
+        adminEmail,
+        `ADMIN_${params.action}_SUBSCRIPTION`,
+        `${params.action} ${targetPlan.toUpperCase()} (+${addDays}d) for ${rec.email} -> expires ${nextExpIso}`,
+        rec.userId
+      );
+    } catch {}
+
+    this.syncBotTierForUser(rec.userId, targetPlan, rec.email);
+    this.saveDb();
+    return this.formatSubscriptionSummary(rec);
+  }
+
+  public getAdminNotifications(botSnapshot?: {
+    disconnectedBots?: Array<{ id: string; botName: string; ownerEmail?: string | null; lastActive?: string }>;
+  }) {
+    this.runExpiryAndReminderSweep();
+    const readSet = new Set(this.db.readAdminNotificationIds || []);
+    const items: Array<{
+      id: string;
+      category: 'payment' | 'user' | 'expiry' | 'bot' | 'security';
+      severity: 'info' | 'warning' | 'critical' | 'success';
+      title: string;
+      message: string;
+      timestamp: string;
+      read: boolean;
+      actionTab: string;
+      meta?: Record<string, any>;
+    }> = [];
+
+    // 1. Pending manual subscription payment requests
+    for (const req of this.db.paymentRequests) {
+      if (req.status === 'PENDING') {
+        const id = `notif-subpay-${req.id}`;
+        items.push({
+          id,
+          category: 'payment',
+          severity: 'warning',
+          title: `New ${req.packageId.toUpperCase()} Payment Request (${req.orderRef})`,
+          message: `${req.customerEmail} submitted LKR ${req.expectedAmountLkr.toLocaleString()} (Ref: ${req.transactionReference}) awaiting approval.`,
+          timestamp: req.submittedAt,
+          read: readSet.has(id),
+          actionTab: 'payments',
+          meta: { requestId: req.id, amountLkr: req.expectedAmountLkr, email: req.customerEmail },
+        });
+      }
+    }
+
+    // 2. Pending legacy purchase requests
+    try {
+      const pendingPurchases = (adminStore.getPurchaseRequests('PENDING') || []) as any[];
+      for (const p of pendingPurchases) {
+        const id = `notif-purch-${p.id}`;
+        items.push({
+          id,
+          category: 'payment',
+          severity: 'warning',
+          title: `Pending Order: ${p.itemName}`,
+          message: `${p.customerEmail} requested ${p.itemName} (${p.priceFormatted || `LKR ${p.priceLkr}`}).`,
+          timestamp: p.createdAt,
+          read: readSet.has(id),
+          actionTab: 'payments',
+          meta: { purchaseId: p.id, email: p.customerEmail },
+        });
+      }
+    } catch {}
+
+    // 3. New user registrations (last 7 days)
+    try {
+      const customers = (adminStore.getCustomers() || []) as any[];
+      const sevenDaysAgo = Date.now() - 7 * DAY_MS;
+      for (const c of customers) {
+        const ts = Date.parse(c.createdAt || '');
+        if (!Number.isNaN(ts) && ts >= sevenDaysAgo) {
+          const id = `notif-user-${c.id}`;
+          items.push({
+            id,
+            category: 'user',
+            severity: 'info',
+            title: `New User Registered: ${c.username || c.email}`,
+            message: `${c.email} joined on ${String(c.plan || 'mini').toUpperCase()} plan.`,
+            timestamp: c.createdAt,
+            read: readSet.has(id),
+            actionTab: 'users',
+            meta: { userId: c.id, email: c.email },
+          });
+        }
+      }
+    } catch {}
+
+    // 4. Subscription expirations & expiring-soon alerts
+    for (const rec of Object.values(this.db.subscriptions)) {
+      if (isAuthorizedAdminEmail(rec.email)) continue;
+      const summary = this.formatSubscriptionSummary(rec);
+      if (summary.status === 'EXPIRED') {
+        const id = `notif-exp-${rec.userId}-${rec.expiresAt || rec.updatedAt}`;
+        items.push({
+          id,
+          category: 'expiry',
+          severity: 'critical',
+          title: `Subscription Expired: ${rec.email}`,
+          message: `Account automatically downgraded to MINI after expiry (${rec.expiresAt ? new Date(rec.expiresAt).toLocaleDateString() : 'recently'}).`,
+          timestamp: rec.downgradedAt || rec.expiresAt || rec.updatedAt,
+          read: readSet.has(id),
+          actionTab: 'pro-subs',
+          meta: { email: rec.email, userId: rec.userId },
+        });
+      } else if (summary.status === 'ACTIVE' && summary.isExpiringSoon) {
+        const id = `notif-expsoon-${rec.userId}-${summary.daysRemaining}`;
+        items.push({
+          id,
+          category: 'expiry',
+          severity: 'warning',
+          title: `Expiring in ${summary.daysRemaining}d: ${rec.email}`,
+          message: `${summary.plan.toUpperCase()} subscription expires on ${summary.expiresAt ? new Date(summary.expiresAt).toLocaleDateString() : 'soon'}.`,
+          timestamp: rec.updatedAt,
+          read: readSet.has(id),
+          actionTab: summary.plan === 'business' ? 'business-subs' : 'pro-subs',
+          meta: { email: rec.email, plan: summary.plan },
+        });
+      }
+    }
+
+    // 5. Disconnected paired bots & critical audit alerts
+    if (botSnapshot?.disconnectedBots) {
+      for (const bot of botSnapshot.disconnectedBots.slice(0, 15)) {
+        const id = `notif-botdisc-${bot.id}`;
+        items.push({
+          id,
+          category: 'bot',
+          severity: 'warning',
+          title: `Bot Disconnected: ${bot.botName || bot.id}`,
+          message: `${bot.ownerEmail ? `Owner: ${bot.ownerEmail} · ` : ''}Session ${bot.id} is offline.`,
+          timestamp: bot.lastActive || new Date().toISOString(),
+          read: readSet.has(id),
+          actionTab: 'bots',
+          meta: { sessionId: bot.id },
+        });
+      }
+    }
+
+    try {
+      const recentLogs = (adminStore.getAuditLogs() || []).slice(0, 15) as any[];
+      for (const log of recentLogs) {
+        if (
+          log.action === 'ADMIN_FORCE_DOWNGRADE_MINI' ||
+          log.action === 'SUBSCRIPTION_EXPIRED_DOWNGRADE' ||
+          log.action === 'ADMIN_UNLINK_BOT' ||
+          log.action === 'SUSPEND_CUSTOMER'
+        ) {
+          const id = `notif-sec-${log.id}`;
+          items.push({
+            id,
+            category: 'security',
+            severity: 'info',
+            title: log.action.replace(/_/g, ' '),
+            message: log.details,
+            timestamp: log.timestamp,
+            read: readSet.has(id),
+            actionTab: 'audit',
+          });
+        }
+      }
+    } catch {}
+
+    items.sort((a, b) => Date.parse(b.timestamp || '') - Date.parse(a.timestamp || ''));
+    return items.slice(0, 120);
+  }
+
+  public markAdminNotificationsRead(notifIds: string[] | 'ALL') {
+    const readSet = new Set(this.db.readAdminNotificationIds || []);
+    if (notifIds === 'ALL') {
+      const current = this.getAdminNotifications();
+      for (const n of current) {
+        readSet.add(n.id);
+      }
+    } else if (Array.isArray(notifIds)) {
+      for (const id of notifIds) {
+        if (typeof id === 'string' && id.trim()) readSet.add(id.trim());
+      }
+    }
+    this.db.readAdminNotificationIds = Array.from(readSet).slice(-500);
+    this.saveDb();
+    return { success: true, readCount: this.db.readAdminNotificationIds.length };
   }
 
   public getAdminOverview() {
@@ -1171,16 +1788,19 @@ class SubscriptionService {
       .filter((r) => r.packageId === 'business')
       .reduce((acc, r) => acc + (Number(r.expectedAmountLkr) || 0), 0);
 
+    const analytics = this.computeRevenueAnalytics();
+
     return {
-      config: this.getPublicBillingConfig(),
+      config: this.getPublicBillingConfig(true),
+      packages: this.getPackagesCatalog(),
       requests,
       subscriptions: allSubs,
       activeSubscriptions,
       expiredSubscriptions,
       revenue: {
-        totalRevenueLkr: proRevenueLkr + businessRevenueLkr,
-        proRevenueLkr,
-        businessRevenueLkr,
+        totalRevenueLkr: analytics.totalApprovedLkr,
+        proRevenueLkr: analytics.proRevenueLkr,
+        businessRevenueLkr: analytics.businessRevenueLkr,
         approvedCount: approved.length,
         pendingCount: pending.length,
         rejectedCount: rejected.length,
@@ -1188,6 +1808,7 @@ class SubscriptionService {
         businessActiveCount: activeSubscriptions.filter((s) => s.plan === 'business').length,
         expiredCount: expiredSubscriptions.length,
       },
+      analytics,
     };
   }
 

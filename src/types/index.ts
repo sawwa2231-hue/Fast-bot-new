@@ -98,13 +98,20 @@ export interface AdminOverviewStats {
   activeBots: number;
   offlineBots: number;
   connectedBotsOnline?: number;
+  disconnectedBots?: number;
   totalPairedBots?: number;
   registeredBotsCount?: number;
+  pairedWhatsAppAccounts?: number;
   planDistribution: { mini: number; pro: number; business: number };
   totalCoinsInCirculation: number;
   pendingPurchases: number;
   completedPurchases: number;
   failedPurchases: number;
+  totalApprovedRevenueLkr?: number;
+  pendingSubscriptionPayments?: number;
+  activeProSubscriptions?: number;
+  activeBusinessSubscriptions?: number;
+  expiredSubscriptions?: number;
   systemHealth: string;
 }
 
@@ -376,16 +383,21 @@ export interface PackagePricesLkr {
 }
 
 export interface BillingPackageOption {
-  id: 'mini' | 'pro' | 'business';
-  name: 'MINI' | 'PRO' | 'BUSINESS';
+  id: string;
+  tier?: 'mini' | 'pro' | 'business';
+  name: string;
   priceLkr: number;
+  durationDays: number;
   durationLabel: string;
   slots: number;
   tagline: string;
+  enabled: boolean;
+  features?: string[];
+  isSystem?: boolean;
 }
 
 export interface BillingConfigData {
-  bankDetails: BankDetailsConfig;
+  bankDetails: BankDetailsConfig | null;
   packagePricesLkr: PackagePricesLkr;
   packages: BillingPackageOption[];
 }
@@ -414,6 +426,8 @@ export interface ManualPaymentRequestItem {
   customerEmail: string;
   customerName: string;
   packageId: 'pro' | 'business';
+  packageName?: string;
+  durationDays?: number;
   expectedAmountLkr: number;
   transactionReference: string;
   normalizedTransactionRef?: string;
@@ -442,8 +456,42 @@ export interface SubscriptionNotificationItem {
   read: boolean;
 }
 
+export interface RevenueTimeBucket {
+  label: string;
+  dateKey: string;
+  totalLkr: number;
+  proLkr: number;
+  businessLkr: number;
+  count: number;
+}
+
+export interface RevenueAnalyticsBreakdown {
+  totalApprovedLkr: number;
+  dailyTodayLkr: number;
+  weeklyTotalLkr: number;
+  monthlyTotalLkr: number;
+  proRevenueLkr: number;
+  businessRevenueLkr: number;
+  dailySeries: RevenueTimeBucket[];
+  weeklySeries: RevenueTimeBucket[];
+  monthlySeries: RevenueTimeBucket[];
+}
+
+export interface AdminSystemNotification {
+  id: string;
+  category: 'payment' | 'user' | 'expiry' | 'bot' | 'security';
+  severity: 'info' | 'warning' | 'critical' | 'success';
+  title: string;
+  message: string;
+  timestamp: string;
+  read: boolean;
+  actionTab?: string;
+  meta?: Record<string, any>;
+}
+
 export interface AdminSubscriptionOverview {
   config: BillingConfigData;
+  packages?: BillingPackageOption[];
   requests: ManualPaymentRequestItem[];
   subscriptions: SubscriptionSummary[];
   activeSubscriptions: SubscriptionSummary[];
@@ -459,5 +507,116 @@ export interface AdminSubscriptionOverview {
     businessActiveCount: number;
     expiredCount: number;
   };
+  analytics?: RevenueAnalyticsBreakdown;
 }
+
+export type ChannelBoostActionMode = 'react' | 'follow' | 'both';
+export type ChannelReactStrategy = 'all' | 'rotate' | 'random';
+export type ChannelAutoFrequency = 'every_post' | 'one_daily';
+export type ChannelBotPoolMode = 'ALL_ONLINE' | 'ADMIN_ONLY' | 'SELECTED';
+
+export interface ChannelFleetBotItem {
+  sessionId: string;
+  pairedNumber: string;
+  whatsappName: string | null;
+  botName: string;
+  botCategory: 'standard' | 'autoreply' | 'business';
+  customerEmail: string | null;
+  isAdminBot: boolean;
+  isOnline: boolean;
+}
+
+export interface ChannelResolvedInfo {
+  inputUrl: string;
+  linkType: 'channel' | 'post';
+  inviteCode: string | null;
+  newsletterJid: string;
+  channelName: string;
+  subscribersCount: number | null;
+  serverId: string | null;
+  latestServerId: string | null;
+}
+
+export interface ChannelBoostBotLog {
+  sessionId: string;
+  phone: string;
+  botName: string;
+  followStatus: 'success' | 'failed' | 'skipped';
+  reactStatus: 'success' | 'failed' | 'skipped';
+  emojiUsed?: string;
+  error?: string;
+  timestamp: string;
+}
+
+export interface ChannelBoostJob {
+  id: string;
+  source: 'manual' | 'auto_rule';
+  ruleId?: string;
+  channelUrl: string;
+  newsletterJid: string;
+  channelName: string;
+  postServerId: string | null;
+  actionMode: ChannelBoostActionMode;
+  emojis: string[];
+  reactMode: ChannelReactStrategy;
+  botPoolMode: ChannelBotPoolMode;
+  delayMs: number;
+  targetBotsCount: number;
+  completedBots: number;
+  followSuccessCount: number;
+  followFailedCount: number;
+  reactSuccessCount: number;
+  reactFailedCount: number;
+  status: 'running' | 'completed' | 'stopped' | 'failed';
+  errorMessage?: string;
+  createdBy: string;
+  createdAt: string;
+  finishedAt?: string | null;
+  botLogs: ChannelBoostBotLog[];
+}
+
+export interface ChannelAutoReactRule {
+  id: string;
+  channelUrl: string;
+  inviteCode: string | null;
+  newsletterJid: string;
+  channelName: string;
+  frequency: ChannelAutoFrequency;
+  emojis: string[];
+  reactMode: ChannelReactStrategy;
+  botPoolMode: ChannelBotPoolMode;
+  selectedSessionIds: string[];
+  maxBots: number;
+  delayMs: number;
+  autoFollowOnPost: boolean;
+  enabled: boolean;
+  rotateCursor: number;
+  lastTriggeredDateKey: string | null;
+  lastPostServerId: string | null;
+  totalPostsReacted: number;
+  totalReactionsSent: number;
+  createdBy: string;
+  createdAt: string;
+  lastTriggeredAt?: string | null;
+}
+
+export interface ChannelBoostStats {
+  totalFollowsSent: number;
+  totalReactionsSent: number;
+  totalJobsRun: number;
+  completedJobs: number;
+  activeAutoRulesCount: number;
+  totalAutoRulesCount: number;
+  onlineFleetCount: number;
+  successRatePercent: number;
+}
+
+export interface ChannelBoostDashboardState {
+  fleetBots: ChannelFleetBotItem[];
+  stats: ChannelBoostStats;
+  autoRules: ChannelAutoReactRule[];
+  history: ChannelBoostJob[];
+  activeJob: ChannelBoostJob | null;
+}
+
 

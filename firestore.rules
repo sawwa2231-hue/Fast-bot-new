@@ -75,6 +75,37 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBotSessionBackup(data) {
+      return data.keys().hasAll(['ownerId', 'sessionId', 'pairedNumber', 'botName', 'botCategory', 'creds', 'config', 'keys', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'sessionId', 'baseUserId', 'pairedNumber', 'botName', 'botCategory', 'creds', 'config', 'keys', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.sessionId is string && isValidId(data.sessionId) &&
+        (!('baseUserId' in data) || (data.baseUserId is string && data.baseUserId.size() <= 128)) &&
+        data.pairedNumber is string && data.pairedNumber.size() <= 32 &&
+        data.botName is string && data.botName.size() <= 64 &&
+        data.botCategory in ['standard', 'autoreply', 'business'] &&
+        data.creds is map &&
+        data.config is map &&
+        data.keys is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminSessionVault(data) {
+      return data.keys().hasAll(['sessionId', 'baseUserId', 'pairedNumber', 'botName', 'botCategory', 'creds', 'config', 'keys', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['sessionId', 'baseUserId', 'pairedNumber', 'botName', 'botCategory', 'creds', 'config', 'keys', 'createdAt', 'updatedAt']) &&
+        data.sessionId is string && isValidId(data.sessionId) &&
+        data.baseUserId is string && data.baseUserId.size() >= 1 && data.baseUserId.size() <= 128 &&
+        data.pairedNumber is string && data.pairedNumber.size() <= 32 &&
+        data.botName is string && data.botName.size() <= 64 &&
+        data.botCategory in ['standard', 'autoreply', 'business'] &&
+        data.creds is map &&
+        data.config is map &&
+        data.keys is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidTransaction(data) {
       return data.keys().hasAll(['ownerId', 'title', 'amount', 'createdAt']) &&
         data.keys().hasOnly(['ownerId', 'title', 'amount', 'category', 'createdAt']) &&
@@ -198,6 +229,27 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(botId) && (isOwner(userId) || isAdmin());
       }
 
+      // /users/{userId}/session_backups/{sessionId} — Cloud Vault for WhatsApp Bot Sessions
+      match /session_backups/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(sessionId) && isSignedIn() && isValidBotSessionBackup(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isOwner(userId) && incoming().ownerId == request.auth.uid));
+        allow update: if isValidId(userId) && isValidId(sessionId) && isSignedIn() && isValidBotSessionBackup(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().sessionId == existing().sessionId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['pairedNumber', 'botName', 'botCategory', 'creds', 'config', 'keys', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin());
+      }
+
       match /transactions/{txId} {
         allow get: if isValidId(userId) && isValidId(txId) && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -205,6 +257,21 @@ service cloud.firestore {
           incoming().createdAt == request.time;
         allow update, delete: if false;
       }
+    }
+
+    // /admin_session_vault/{docId} — Strictly Master Admin Global Bot Fleet Vault
+    match /admin_session_vault/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(docId) && isAdmin() && isValidAdminSessionVault(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isAdmin() && isValidAdminSessionVault(incoming()) &&
+        incoming().sessionId == existing().sessionId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['baseUserId', 'pairedNumber', 'botName', 'botCategory', 'creds', 'config', 'keys', 'updatedAt']);
+      allow delete: if isValidId(docId) && isAdmin();
     }
 
     // /purchase_requests/{reqId}

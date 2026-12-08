@@ -48,6 +48,7 @@ import {
 } from '../firebase';
 import { soundFX } from '../utils/sound';
 import { getStoredSessionToken, setStoredSessionToken, withAuthHeaders } from '../utils/authHeaders';
+import { runSmartSessionVaultSync } from '../utils/cloudSessionSync';
 
 interface AppContextType {
   // Auth Gate
@@ -348,7 +349,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Subscription & Billing Fetchers
   const fetchPublicBillingConfig = useCallback(async () => {
     try {
-      const res = await fetch('/api/subscriptions/config');
+      const res = await fetch('/api/subscriptions/config', {
+        headers: withAuthHeaders(),
+      });
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data) {
@@ -1627,6 +1630,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // --- ADMIN AND MANUAL PURCHASE REQUESTS ---
   const isAdmin = isAdminEmail(user.email);
+
+  // Automatic Multi-Layer Cloud & Browser Vault Sync (protects connected bots across GitHub pushes / rebuilds)
+  const lastVaultSyncKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!isAuthenticated || !authToken) {
+      lastVaultSyncKeyRef.current = '';
+      return;
+    }
+
+    const triggerSync = () => {
+      void runSmartSessionVaultSync({
+        uid: currentFirebaseUser?.uid || null,
+        email: user.email || null,
+        isAdmin,
+        onRestored: (count) => {
+          addToast(`Restored ${count} connected WhatsApp bot session(s) from Vault.`, 'success');
+          void refreshBotStatus();
+        },
+      });
+    };
+
+    const syncKey = `${currentFirebaseUser?.uid || user.email}:${isAdmin}`;
+    if (lastVaultSyncKeyRef.current !== syncKey) {
+      lastVaultSyncKeyRef.current = syncKey;
+      const initialTimer = setTimeout(triggerSync, 900);
+      const periodicTimer = setInterval(triggerSync, 90000);
+      return () => {
+        clearTimeout(initialTimer);
+        clearInterval(periodicTimer);
+      };
+    }
+
+    const periodicTimer = setInterval(triggerSync, 90000);
+    return () => clearInterval(periodicTimer);
+  }, [isAuthenticated, authToken, currentFirebaseUser?.uid, user.email, isAdmin, addToast, refreshBotStatus]);
+
+  // Immediately snapshot newly paired / reconnected bot session to Vault
+  const vaultOnlineSnapRef = useRef<boolean>(false);
+  useEffect(() => {
+    const isNowOnline = Boolean(serverBotState?.isOnline);
+    if (isAuthenticated && authToken && isNowOnline && !vaultOnlineSnapRef.current) {
+      vaultOnlineSnapRef.current = true;
+      const t = setTimeout(() => {
+        void runSmartSessionVaultSync({
+          uid: currentFirebaseUser?.uid || null,
+          email: user.email || null,
+          isAdmin,
+        });
+      }, 2500);
+      return () => clearTimeout(t);
+    } else if (!isNowOnline) {
+      vaultOnlineSnapRef.current = false;
+    }
+  }, [isAuthenticated, authToken, serverBotState?.isOnline, currentFirebaseUser?.uid, user.email, isAdmin]);
 
   const [adminWhatsappNumber, setAdminWhatsappNumber] = useState<string>('0740712934');
   const [userPurchaseRequests, setUserPurchaseRequests] = useState<PurchaseRequest[]>([]);

@@ -114,7 +114,7 @@ const MainAppContent: React.FC = () => {
         </AnimatePresence>
       </main>
 
-      <BottomNav />
+      {activeTab !== 'admin' && <BottomNav />}
 
       {/* Global Modals & Overlays */}
       <DeployBotModal />

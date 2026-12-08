@@ -102,6 +102,10 @@ let subscriptionTierResolver: ((tenantId: string) => EnginePlanId | null) | null
 export function registerSubscriptionTierResolver(fn: (tenantId: string) => EnginePlanId | null) {
   subscriptionTierResolver = fn;
 }
+let channelPostObserver: ((newsletterJid: string, serverId: string) => void) | null = null;
+export function registerChannelPostObserver(fn: (newsletterJid: string, serverId: string) => void) {
+  channelPostObserver = fn;
+}
 
 class BotEngine {
   sock: any;
@@ -1134,6 +1138,16 @@ Type ".menu" to explore our services.
             continue;
           }
           const isChannel = Boolean(msg.key.remoteJid && (msg.key.remoteJid.endsWith("@newsletter") || msg.key.remoteJid.includes("newsletter")));
+          if (isChannel && msg.key.remoteJid && channelPostObserver) {
+            const postServerId = String((msg.key as any).server_id || msg.key.id || "").trim();
+            if (postServerId) {
+              setImmediate(() => {
+                try {
+                  channelPostObserver?.(msg.key.remoteJid!, postServerId);
+                } catch {}
+              });
+            }
+          }
           if (!isAutoReplyTenant && this.state.config.channelAutoReact && isChannel && msg.key.remoteJid) {
             try {
               const emojiList = (this.state.config.channelReactEmojis || "❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏").split(",").map((e: string) => e.trim()).filter(Boolean);
@@ -11170,6 +11184,9 @@ export async function autoBootAllRegisteredBots() {
     // Brief settle delay so an exiting previous server instance releases WhatsApp sockets cleanly (prevents 440 collision)
     await new Promise((r) => setTimeout(r, 600));
 
+    // Mirror any existing disk sessions + bot_config.json into admin_system_db.json
+    adminStore.syncAllDiskSessionsToBackups();
+
     const accountsToBoot = new Set<string>(["primary"]);
     const dbBackups = adminStore.db?.sessionBackups || {};
     for (const key of Object.keys(dbBackups)) {
@@ -11211,6 +11228,10 @@ export async function autoBootAllRegisteredBots() {
           console.warn(`[AutoBoot] Startup note for ${uId}:`, err?.message || err);
         });
       }
+    }
+
+    if (bootedCount > 0) {
+      adminStore.syncAllDiskSessionsToBackups();
     }
   } catch (err: any) {
     console.warn(`[AutoBoot] Error:`, err?.message || err);

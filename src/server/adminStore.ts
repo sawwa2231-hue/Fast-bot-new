@@ -686,6 +686,10 @@ class AdminStore {
 
   private lastBackupTimes: Map<string, number> = new Map();
 
+  getSessionBackups(): Record<string, Record<string, string>> {
+    return this.db.sessionBackups || {};
+  }
+
   private isRegisteredCredsJson(raw: string): boolean {
     try {
       const parsed = JSON.parse(raw);
@@ -701,25 +705,37 @@ class AdminStore {
     }
   }
 
+  private sanitizeSessionFilesForBackup(sessionDir: string): Record<string, string> {
+    const backup: Record<string, string> = {};
+    if (!fs.existsSync(sessionDir)) return backup;
+    const credsPath = path.join(sessionDir, "creds.json");
+    if (!fs.existsSync(credsPath)) return backup;
+    const credsRaw = fs.readFileSync(credsPath, "utf-8");
+    if (!this.isRegisteredCredsJson(credsRaw)) return backup;
+
+    const files = fs.readdirSync(sessionDir);
+    for (const file of files) {
+      if (file.endsWith(".json")) {
+        const content = fs.readFileSync(path.join(sessionDir, file), "utf-8");
+        if (content && content.length > 0) {
+          backup[file] = content;
+        }
+      }
+    }
+    const parentConfigPath = path.resolve(sessionDir, "..", "bot_config.json");
+    if (fs.existsSync(parentConfigPath)) {
+      const cfgContent = fs.readFileSync(parentConfigPath, "utf-8");
+      if (cfgContent && cfgContent.trim()) {
+        backup["__bot_config.json__"] = cfgContent;
+      }
+    }
+    return backup;
+  }
+
   saveSessionBackupSync(userId: string, sessionDir: string) {
     try {
       const safeKey = (userId || "default").replace(/[^a-zA-Z0-9_-]/g, "_");
-      if (!fs.existsSync(sessionDir)) return;
-      const credsPath = path.join(sessionDir, "creds.json");
-      if (!fs.existsSync(credsPath)) return;
-      const credsRaw = fs.readFileSync(credsPath, "utf-8");
-      if (!this.isRegisteredCredsJson(credsRaw)) return;
-
-      const files = fs.readdirSync(sessionDir);
-      const backup: Record<string, string> = {};
-      for (const file of files) {
-        if (file.endsWith(".json")) {
-          const content = fs.readFileSync(path.join(sessionDir, file), "utf-8");
-          if (content && content.length > 0) {
-            backup[file] = content;
-          }
-        }
-      }
+      const backup = this.sanitizeSessionFilesForBackup(sessionDir);
       if (Object.keys(backup).length > 0) {
         if (!this.db.sessionBackups) this.db.sessionBackups = {};
         this.db.sessionBackups[safeKey] = backup;
@@ -762,6 +778,13 @@ class AdminStore {
               }
             }
           }
+          const parentConfigPath = path.resolve(sessionDir, "..", "bot_config.json");
+          if (fs.existsSync(parentConfigPath)) {
+            const cfgContent = await fs.promises.readFile(parentConfigPath, "utf-8");
+            if (cfgContent && cfgContent.trim()) {
+              backup["__bot_config.json__"] = cfgContent;
+            }
+          }
           if (Object.keys(backup).length > 0) {
             if (!this.db.sessionBackups) this.db.sessionBackups = {};
             this.db.sessionBackups[safeKey] = backup;
@@ -788,17 +811,205 @@ class AdminStore {
       fs.mkdirSync(sessionDir, { recursive: true });
       let restoredCount = 0;
       for (const [fileName, content] of Object.entries(backup)) {
-        if (typeof content === "string" && content.trim()) {
-          const targetPath = path.join(sessionDir, fileName);
-          fs.writeFileSync(targetPath, content, "utf-8");
+        if (typeof content !== "string" || !content.trim()) continue;
+        if (fileName === "__bot_config.json__") {
+          const parentConfigPath = path.resolve(sessionDir, "..", "bot_config.json");
+          fs.mkdirSync(path.dirname(parentConfigPath), { recursive: true });
+          fs.writeFileSync(parentConfigPath, content, "utf-8");
           restoredCount++;
+          continue;
         }
+        const safeName = path.basename(fileName);
+        if (!safeName.endsWith(".json")) continue;
+        const targetPath = path.join(sessionDir, safeName);
+        fs.writeFileSync(targetPath, content, "utf-8");
+        restoredCount++;
       }
       return restoredCount > 0;
     } catch (err: any) {
       console.warn("[AdminStore] Session backup restore failed:", err?.message);
       return false;
     }
+  }
+
+  syncAllDiskSessionsToBackups(): number {
+    let synced = 0;
+    try {
+      const sessionsRoot = path.resolve(DATA_DIR, "sessions");
+      if (!fs.existsSync(sessionsRoot)) return 0;
+      const dirs = fs.readdirSync(sessionsRoot, { withFileTypes: true });
+      for (const d of dirs) {
+        if (!d.isDirectory()) continue;
+        const waDir = path.join(sessionsRoot, d.name, "whatsapp_session");
+        const backup = this.sanitizeSessionFilesForBackup(waDir);
+        if (Object.keys(backup).length > 0) {
+          const safeKey = d.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+          if (!this.db.sessionBackups) this.db.sessionBackups = {};
+          this.db.sessionBackups[safeKey] = backup;
+          synced++;
+        }
+      }
+      if (synced > 0) {
+        this.saveDatabaseImmediate(this.db);
+      }
+    } catch (err: any) {
+      console.warn("[AdminStore] Disk session sync note:", err?.message);
+    }
+    return synced;
+  }
+
+  exportSessionVaultPayloads(onlySessionIds?: string[]) {
+    this.syncAllDiskSessionsToBackups();
+    const backups = this.getSessionBackups();
+    const allowSet = onlySessionIds ? new Set(onlySessionIds) : null;
+    const exported: Array<{
+      sessionId: string;
+      baseUserId: string;
+      pairedNumber: string;
+      botName: string;
+      botCategory: "standard" | "autoreply" | "business";
+      creds: Record<string, any>;
+      config: Record<string, any>;
+      keys: Record<string, any>;
+    }> = [];
+
+    for (const [rawId, filesMap] of Object.entries(backups)) {
+      const sessionId = rawId === "guest" || rawId === "default" ? "primary" : rawId;
+      if (allowSet && !allowSet.has(sessionId) && !allowSet.has(rawId)) continue;
+      if (!filesMap || typeof filesMap !== "object") continue;
+
+      const credsRaw = filesMap["creds.json"];
+      if (!credsRaw || !this.isRegisteredCredsJson(credsRaw)) continue;
+
+      let credsObj: Record<string, any> = {};
+      try {
+        credsObj = JSON.parse(credsRaw);
+      } catch {
+        continue;
+      }
+
+      let configObj: Record<string, any> = {};
+      if (filesMap["__bot_config.json__"]) {
+        try {
+          configObj = JSON.parse(filesMap["__bot_config.json__"]);
+        } catch {}
+      }
+
+      const keysObj: Record<string, any> = {};
+      let approxBytes = credsRaw.length + JSON.stringify(configObj).length;
+      const sortedEntries = Object.entries(filesMap).sort(([a], [b]) => {
+        const score = (n: string) =>
+          n.startsWith("app-state-") ? 0 : n.startsWith("session-") ? 1 : n.startsWith("lid-") ? 2 : 3;
+        return score(a) - score(b);
+      });
+
+      for (const [fname, raw] of sortedEntries) {
+        if (fname === "creds.json" || fname === "__bot_config.json__") continue;
+        if (typeof raw !== "string") continue;
+        if (approxBytes + raw.length > 720000) continue; // Keep safely below Firestore 1MB doc limit
+        try {
+          const safeMapKey = fname.replace(/\.json$/i, "");
+          keysObj[safeMapKey] = JSON.parse(raw);
+          approxBytes += raw.length;
+        } catch {}
+      }
+
+      const baseUserId = sessionId.replace(/__(business|autoreply)$/, "");
+      const pairedNumber = String(credsObj?.me?.id || "")
+        .split(":")[0]
+        .split("@")[0] || "Unknown";
+      const botCategory: "standard" | "autoreply" | "business" = sessionId.endsWith("__autoreply")
+        ? "autoreply"
+        : sessionId.endsWith("__business")
+          ? "business"
+          : "standard";
+      const botName = String(configObj?.botName || "YASHI HALLS").slice(0, 64);
+
+      exported.push({
+        sessionId,
+        baseUserId,
+        pairedNumber: pairedNumber.slice(0, 32),
+        botName,
+        botCategory,
+        creds: credsObj,
+        config: configObj,
+        keys: keysObj,
+      });
+    }
+
+    return exported;
+  }
+
+  restoreSessionVaultPayloads(
+    items: Array<{
+      sessionId: string;
+      creds: Record<string, any>;
+      config?: Record<string, any>;
+      keys?: Record<string, any>;
+    }>,
+    overwriteExisting = false
+  ): string[] {
+    const restoredIds: string[] = [];
+    if (!Array.isArray(items)) return restoredIds;
+
+    if (!this.db.sessionBackups) this.db.sessionBackups = {};
+
+    for (const item of items) {
+      try {
+        const cleanId = String(item?.sessionId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+        if (!cleanId || !item?.creds || typeof item.creds !== "object") continue;
+
+        const credsRaw = JSON.stringify(item.creds);
+        if (!this.isRegisteredCredsJson(credsRaw)) continue;
+
+        const sessionRoot = path.resolve(DATA_DIR, "sessions", cleanId);
+        const waDir = path.join(sessionRoot, "whatsapp_session");
+        const existingCredsPath = path.join(waDir, "creds.json");
+
+        if (!overwriteExisting && fs.existsSync(existingCredsPath)) {
+          try {
+            const curRaw = fs.readFileSync(existingCredsPath, "utf-8");
+            if (this.isRegisteredCredsJson(curRaw)) {
+              continue; // Keep active newer local credentials intact
+            }
+          } catch {}
+        }
+
+        fs.mkdirSync(waDir, { recursive: true });
+        fs.writeFileSync(existingCredsPath, credsRaw, "utf-8");
+
+        const backupMap: Record<string, string> = {
+          "creds.json": credsRaw,
+        };
+
+        if (item.config && typeof item.config === "object" && Object.keys(item.config).length > 0) {
+          const cfgRaw = JSON.stringify(item.config, null, 2);
+          fs.writeFileSync(path.join(sessionRoot, "bot_config.json"), cfgRaw, "utf-8");
+          backupMap["__bot_config.json__"] = cfgRaw;
+        }
+
+        if (item.keys && typeof item.keys === "object") {
+          for (const [k, val] of Object.entries(item.keys)) {
+            if (!val) continue;
+            const safeFname = path.basename(k.endsWith(".json") ? k : `${k}.json`);
+            const rawVal = typeof val === "string" ? val : JSON.stringify(val);
+            fs.writeFileSync(path.join(waDir, safeFname), rawVal, "utf-8");
+            backupMap[safeFname] = rawVal;
+          }
+        }
+
+        this.db.sessionBackups[cleanId] = backupMap;
+        restoredIds.push(cleanId);
+      } catch (err: any) {
+        console.warn("[AdminStore] Vault restore error for item:", err?.message);
+      }
+    }
+
+    if (restoredIds.length > 0) {
+      this.saveDatabaseImmediate(this.db);
+    }
+
+    return restoredIds;
   }
 
   deleteSessionBackup(userId: string) {

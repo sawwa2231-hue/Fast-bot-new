@@ -286,6 +286,43 @@
         "createdAt": { "type": "string" }
       },
       "required": ["adminEmail", "action", "details", "createdAt"]
+    },
+    "BotSessionBackup": {
+      "title": "BotSessionBackup",
+      "description": "Cloud backup of user paired WhatsApp Baileys credentials, keys, and bot configuration",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "baseUserId": { "type": "string", "maxLength": 128 },
+        "pairedNumber": { "type": "string", "maxLength": 32 },
+        "botName": { "type": "string", "maxLength": 64 },
+        "botCategory": { "type": "string", "enum": ["standard", "autoreply", "business"] },
+        "creds": { "type": "object" },
+        "config": { "type": "object" },
+        "keys": { "type": "object" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["ownerId", "sessionId", "pairedNumber", "botName", "botCategory", "creds", "config", "keys", "createdAt", "updatedAt"]
+    },
+    "AdminSessionVault": {
+      "title": "AdminSessionVault",
+      "description": "Master Admin fleet recovery snapshot preserving paired WhatsApp bots across GitHub pushes and container redeploys",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "baseUserId": { "type": "string", "maxLength": 128 },
+        "pairedNumber": { "type": "string", "maxLength": 32 },
+        "botName": { "type": "string", "maxLength": 64 },
+        "botCategory": { "type": "string", "enum": ["standard", "autoreply", "business"] },
+        "creds": { "type": "object" },
+        "config": { "type": "object" },
+        "keys": { "type": "object" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["sessionId", "baseUserId", "pairedNumber", "botName", "botCategory", "creds", "config", "keys", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -320,6 +357,14 @@
     "/admin_audit_logs/{logId}": {
       "schema": "AdminAuditLog",
       "description": "Admin action audit trail"
+    },
+    "/users/{userId}/session_backups/{sessionId}": {
+      "schema": "BotSessionBackup",
+      "description": "User-scoped WhatsApp bot session backup for seamless recovery after server rebuilds"
+    },
+    "/admin_session_vault/{docId}": {
+      "schema": "AdminSessionVault",
+      "description": "Admin-only global bot fleet session vault for surviving GitHub pushes and redeploys"
     }
   }
 }
